@@ -267,9 +267,15 @@
   .list-day-memo-label { font-weight: 800; font-size: 14px; color: var(--ink); }
   .list-day-memo-box textarea { width: 100%; min-height: 110px; margin-top: 8px; padding: 12px; border-radius: 10px; border: 1px solid var(--border); font-size: 14px; font-family: inherit; }
   /* 학생 DB → 출결관리 패널: 왼쪽 출결·보강 / 오른쪽 상담 기록 */
-  .att-panel-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+  .att-panel-grid { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, 1fr); gap: 20px; align-items: start; }
   .att-col { min-width: 0; }
-  .att-col-counsel { border-left: 1px solid var(--border); padding-left: 20px; }
+  .att-col-counsel, .att-col-events { border-left: 1px solid var(--border); padding-left: 20px; }
+  .ev-list { max-height: 420px; overflow-y: auto; }
+  .ev-row { display: flex; gap: 8px; align-items: baseline; font-size: 13px; padding: 5px 0; border-bottom: 1px solid var(--border); }
+  .ev-row:last-child { border-bottom: none; }
+  .ev-date { font-weight: 800; white-space: nowrap; font-variant-numeric: tabular-nums; min-width: 92px; }
+  .ev-badge { display: inline-block; font-size: 11px; font-weight: 800; padding: 1px 7px; border-radius: 4px; color: #fff; white-space: nowrap; }
+  .ev-sub { color: var(--muted); font-size: 12px; }
   /* 학생 DB 한 줄: 화면이 좁으면 버튼을 아래 줄로 내려서 이름·정보 칸이 눌리지 않게 */
   .registry-row { flex-wrap: wrap; }
   .registry-info { flex: 1 1 200px; min-width: 0; }
@@ -379,7 +385,7 @@
   }
   @media (max-width: 1000px) {
     .att-panel-grid { grid-template-columns: 1fr; }
-    .att-col-counsel { border-left: none; padding-left: 0; border-top: 1px solid var(--border); padding-top: 14px; }
+    .att-col-counsel, .att-col-events { border-left: none; padding-left: 0; border-top: 1px solid var(--border); padding-top: 14px; }
   }
   .att-chip { display: inline-flex; align-items: baseline; gap: 5px; background: #fff; border: 1px solid var(--border); border-radius: 999px; padding: 4px 11px; font-size: 12px; color: var(--muted); }
   .att-chip b { font-size: 14px; color: var(--ink); }
@@ -2141,6 +2147,65 @@ function additionStatus(a, dateISO) {
 }
 function additionAway(a, dateISO) { return ABSENCE_STATUSES.has(additionStatus(a, dateISO)); }
 function additionStudentKey(a) { return a.studentKey || makeKey(a.phone, a.name); }
+
+// 학생 출결관리 가운데 칸: 날짜별 표시 기록 (휴원일·퇴원일·반이동in/out·대체in/out·연장)
+const STUDENT_EVENT_KINDS = [
+  ["leave", "휴원일", "var(--flag-orange)"], ["withdrawn", "퇴원일", "var(--flag-orange)"],
+  ["moveIn", "반이동in", "var(--flag-green)"], ["moveOut", "반이동out", "var(--flag-green)"],
+  ["substitute", "대체in", "var(--flag-brown)"], ["substituteOut", "대체out", "var(--flag-brown)"],
+  ["extension", "연장", "var(--flag-pink)"],
+];
+function studentEventRecords(key) {
+  const out = [];
+  const idx = window.__studentsIndex;
+  const rosterCls = (d) => { const day = KOREAN_BY_JSDAY[new Date(d + "T00:00:00").getDay()]; return (idx?.get(key)?.classes || []).find((c) => c.day === day) || null; };
+  const clsText = (c) => c ? [c.teacher, c.time ? formatTimeKorean(c.time) : "", c.classNo].filter(Boolean).join(" · ") : "";
+  for (const [k, ov] of Object.entries(state.overrides)) {
+    const cut = k.indexOf("::");
+    if (cut < 0 || k.slice(cut + 2) !== key) continue;
+    const d = k.slice(0, cut);
+    const { tag, status } = overrideParts(ov);
+    const c = ov.cls && ov.cls.teacher ? ov.cls : rosterCls(d);
+    if (["leave", "withdrawn", "moveIn", "moveOut", "substituteOut"].includes(tag)) out.push({ d, kind: tag, cls: clsText(c), by: ov.updatedBy || "" });
+    if (status === "extension") out.push({ d, kind: "extension", cls: clsText(c), by: ov.updatedBy || "" });
+  }
+  for (const a of Object.values(state.additions)) {
+    if (additionStudentKey(a) !== key) continue;
+    const c = { teacher: a.teacher, time: a.time, classNo: a.classNo };
+    const when = a.recurring ? "" : a.dateISO;
+    if ((a.type === "moveIn" || a.type === "substitute") && when) out.push({ d: when, kind: a.type, cls: clsText(c), by: a.updatedBy || "", added: true });
+    if ((a.type === "moveIn" || a.type === "substitute") && a.recurring) out.push({ d: a.startDate || a.createdDate || "", kind: a.type, cls: `${clsText(c)} · 매주 ${a.day || ""}`, by: a.updatedBy || "", added: true });
+    for (const [d, v] of Object.entries(a.statusByDate || {})) if (v === "extension") out.push({ d, kind: "extension", cls: clsText(c), by: a.updatedBy || "" });
+  }
+  // 같은 날 같은 종류가 두 군데(정규 칸 표시 + "+" 등록)에 있으면 하나로
+  const seen = new Set();
+  return out.filter((r) => { const s = `${r.d}|${r.kind}`; if (seen.has(s)) return false; seen.add(s); return true; })
+    .sort((x, y) => String(y.d).localeCompare(String(x.d)));
+}
+function renderStudentEventsCol(key, name) {
+  const recs = studentEventRecords(key);
+  const meta = Object.fromEntries(STUDENT_EVENT_KINDS.map(([k, label, color]) => [k, { label, color }]));
+  const f = state.studentEventFilter || "";
+  const counts = STUDENT_EVENT_KINDS.map(([k, label]) => [k, label, recs.filter((r) => r.kind === k).length]);
+  const list = f ? recs.filter((r) => r.kind === f) : recs;
+  const dlabel = (d) => d ? `${d.slice(2).replace(/-/g, ".")}(${KOREAN_BY_JSDAY[new Date(d + "T00:00:00").getDay()]})` : "날짜 없음";
+  return `
+    <div class="att-col att-col-events">
+      <div style="font-weight:800;font-size:14px;margin-bottom:10px;">🗂️ ${esc(name)} · 휴원·이동·대체·연장 기록 <span class="muted" style="font-weight:600;font-size:12px;">(${recs.length}건)</span></div>
+      <div class="row" style="flex-wrap:wrap;gap:6px;margin-bottom:10px;">
+        <button class="att-chip ${f ? "" : "active"}" data-action="student-event-filter" data-kind="" style="cursor:pointer;${f ? "" : "border-color:var(--ink);color:var(--ink);font-weight:800;"}">전체 <b style="color:var(--ink);">${recs.length}</b></button>
+        ${counts.filter(([, , n]) => n).map(([k, label, n]) => `<button class="att-chip" data-action="student-event-filter" data-kind="${k}" style="cursor:pointer;${f === k ? `border-color:${meta[k].color};color:${meta[k].color};font-weight:800;` : ""}">${esc(label)} <b style="color:var(--ink);">${n}</b></button>`).join("")}
+      </div>
+      ${list.length ? `<div class="ev-list">${list.map((r) => `
+        <div class="ev-row">
+          <span class="ev-date">${esc(dlabel(r.d))}</span>
+          <span class="ev-badge" style="background:${meta[r.kind].color};">${esc(meta[r.kind].label)}</span>
+          <span class="ev-sub">${esc(r.cls || "")}${r.by ? `${r.cls ? " · " : ""}👤${esc(String(r.by).split("@")[0])}` : ""}</span>
+        </div>`).join("")}</div>`
+      : `<div class="muted" style="font-size:12px;">${f ? "이 종류 기록이 없어요." : "기록 없음"}</div>`}
+      <div class="muted" style="font-size:11px;margin-top:10px;">오늘 등원 화면에서 이 학생에게 붙인 표시가 날짜별로 자동으로 쌓여요.</div>
+    </div>`;
+}
 
 // 보강 개수: 결석 +1, 병결 +1, 무단결석 0, 연장 0, 보강 -1.
 // 보강 + 결석·무단결석 = 보강결석 -1, 보강 + 병결·연장 = 아무것도 안 셈
@@ -9473,6 +9538,8 @@ function renderAttendancePanel() {
     </div>
     </div>
 
+    ${renderStudentEventsCol(d.key, d.name)}
+
     <div class="att-col att-col-counsel">
       <div class="row between counsel-head" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
         <div style="font-weight:800;font-size:14px;">💬 ${esc(d.name)} · 상담 기록 <span class="muted" style="font-weight:600;font-size:12px;">(${counselingCount}건)</span></div>
@@ -11909,6 +11976,7 @@ document.addEventListener("click", (e) => {
     state.bookingSettingsDraft = { ...JSON.parse(JSON.stringify(s)), _tab: "open", timesText: (s.times || []).join(", "), roomsText: (s.rooms || []).join(", ") };
     render();
   }
+  else if (action === "student-event-filter") { state.studentEventFilter = state.studentEventFilter === el.dataset.kind ? "" : el.dataset.kind; render(); }
   else if (action === "close-booking-settings" || action === "close-booking-settings-overlay") {
     if (action === "close-booking-settings-overlay" && e.target !== el) return;
     state.bookingSettingsDraft = null;
