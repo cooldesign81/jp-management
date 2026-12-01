@@ -2737,16 +2737,18 @@ async function bookSample(id, slot, opts = {}) {
   if (prev && prev.additionKey && prev.additionKey !== newKey && state.additions[prev.additionKey]) {
     await removeAddition(prev.additionKey, name, { quiet: true }); // 실패하면 removeAddition 이 알려 줌 (새 예약은 그대로)
   }
-  const sameSlot = prev && prev.dateISO === slot.dateISO && prev.time === slot.time;
+  const pastFix = slot.dateISO < toISODate(new Date());   // 지난 샘플 기록 고치기: 결과·문자 기록은 그대로 둠
+  const sameSlot = pastFix || (prev && prev.dateISO === slot.dateISO && prev.time === slot.time);
   const saved = await saveSampleInquiry({
-    ...q, status: "done",
+    ...q, status: pastFix && SAMPLE_OUTCOMES.includes(q.status) ? q.status : "done",   // 이미 적어 둔 결과(등록완료 등)는 지우지 않음
     booking: { dateISO: slot.dateISO, time: slot.time, day: slot.day, classNo: slot.classNo, teacher: slot.teacher, additionKey: newKey, at: Date.now(), by: currentUserLabel(), cancelled: false },
     smsSentAt: sameSlot ? q.smsSentAt : null, smsScheduleAt: sameSlot ? q.smsScheduleAt : null, // 날짜가 바뀌면 샘플 안내 문자를 다시 보내야 해서 지움
   }, "오늘 등원에는 등록됐지만 문의자 기록에 예약을 남기지 못했어요");
   render();
   if (saved) {
     const when = `${sampleDateLabel(slot.dateISO)} ${slot.time}`;
-    showToast(opts.rename ? `${name} · 고친 이름·연락처로 오늘 등원 샘플 등록도 바꿨어요`
+    showToast(pastFix && prev ? `${name} · 지난 샘플 기록을 ${when} ${sampleRoomLabel(slot.classNo, slot.teacher)}(으)로 고쳤어요`
+      : opts.rename ? `${name} · 고친 이름·연락처로 오늘 등원 샘플 등록도 바꿨어요`
       : prev && !sameSlot ? `${name} · ${when}(으)로 날짜를 바꿨어요 (오늘 등원도 옮겼어요)`
       : `${name} · ${when} 샘플수업 예약했어요 (오늘 등원에 등록됨)`);
   }
@@ -3551,11 +3553,12 @@ function renderSamplePickerModal() {
   for (let i = 0; i < new Date(year, month, 1).getDay(); i++) cells.push(null);
   for (let d = 1; d <= daysInMonth; d++) cells.push(d);
   while (cells.length % 7 !== 0) cells.push(null);
-  const canGoPrev = `${year}-${mm}` > todayISO.slice(0, 7);
+  const prevB = sampleActiveBooking(q);   // 이미 예약이 있으면(지난 샘플 포함) 지난 날짜도 고를 수 있음 — 진행한 샘플의 선생님·시간을 고칠 때
+  const canGoPrev = !!prevB || `${year}-${mm}` > todayISO.slice(0, 7);
   const grid = cells.map((d, i) => {
     if (d === null) return `<div></div>`;
     const dateISO = `${year}-${mm}-${String(d).padStart(2, "0")}`;
-    const on = dateISO >= todayISO && samplePickerTimes(days[i % 7], p.sunday).length > 0;
+    const on = (dateISO >= todayISO || !!prevB) && samplePickerTimes(days[i % 7], p.sunday).length > 0;
     const n = counts.get(dateISO) || 0;
     const color = i % 7 === 0 ? "color:var(--danger);" : i % 7 === 6 ? "color:var(--flag-blue);" : "";
     return `<div class="sp-cell ${on ? "on" : "off"} ${p.dateISO === dateISO ? "sel" : ""}" ${on ? `data-action="sample-pick-date" data-date="${dateISO}"` : ""} style="${on && p.dateISO !== dateISO ? color : ""}">
@@ -3569,7 +3572,7 @@ function renderSamplePickerModal() {
     timesHtml = `
       <div style="font-size:12px;font-weight:800;color:var(--muted);margin:14px 0 6px;">② 시간 (${esc(sampleDateLabel(p.dateISO))})</div>
       <div class="wrap-gap">${samplePickerTimes(day, p.sunday).map((t) => `<button class="pill ${p.time === t ? "active" : ""}" data-action="sample-pick-time" data-time="${t}">${t}${timeCounts.get(t) ? ` · 샘플 ${timeCounts.get(t)}` : ""}</button>`).join("")}</div>
-      ${day === "일" && p.sunday ? `<label class="row" style="gap:6px;margin-top:8px;font-size:12px;color:var(--muted);font-weight:700;">다른 시간 <input type="time" id="sample-pick-time-custom" data-action="sample-pick-time-custom" value="${p.time && !samplePickerTimes(day, true).includes(p.time) ? esc(p.time) : ""}" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:inherit;" /></label>` : ""}`;
+      ${(day === "일" && p.sunday) || prevB ? `<label class="row" style="gap:6px;margin-top:8px;font-size:12px;color:var(--muted);font-weight:700;">다른 시간 <input type="time" id="sample-pick-time-custom" data-action="sample-pick-time-custom" value="${p.time && !samplePickerTimes(day, day === "일").includes(p.time) ? esc(p.time) : ""}" style="padding:5px 8px;border:1px solid var(--border);border-radius:6px;font-size:13px;font-family:inherit;" /></label>` : ""}`;
     if (p.time) {
       const { present, others } = sampleRoomOptions(p.dateISO, day, p.time);
       const roomBtn = (r, muted) => {
@@ -3585,7 +3588,8 @@ function renderSamplePickerModal() {
   }
   const ready = p.dateISO && p.time && p.room;
   const roomParts = ready ? p.room.split("__") : [];
-  const prev = sampleActiveBooking(q);
+  const prev = prevB;
+  const pastPick = !!(p.dateISO && p.dateISO < todayISO);   // 지난 날짜를 골랐으면 '기록 고치기'만 (문자 없음)
   return `
   <div class="modal-overlay">
     <div class="modal-box" style="max-width:440px;max-height:90vh;overflow-y:auto;padding:18px;">
@@ -3593,7 +3597,7 @@ function renderSamplePickerModal() {
         <div style="font-weight:800;font-size:15px;">${esc(q.name || "이름 없음")} 샘플수업 ${prev ? "샘플날짜 수정" : "확정"}</div>
         <span style="cursor:pointer;" data-action="sample-close-picker">✕</span>
       </div>
-      ${prev ? `<div class="muted" style="font-size:12px;margin-bottom:8px;">지금 예약: ${esc(sampleDateLabel(prev.dateISO))} ${esc(prev.time)} · ${esc(sampleRoomLabel(prev.classNo, prev.teacher))} → 새로 고르면 오늘 등원에서도 옮겨져요</div>` : ""}
+      ${prev ? `<div class="muted" style="font-size:12px;margin-bottom:8px;">지금 예약: ${esc(sampleDateLabel(prev.dateISO))} ${esc(prev.time)} · ${esc(sampleRoomLabel(prev.classNo, prev.teacher))} → 새로 고르면 오늘 등원에서도 옮겨져요${prev.dateISO < todayISO ? `<br/><b style="color:var(--ink);">이미 지난 샘플이에요.</b> 진행한 선생님·시간이 다르면 그대로 날짜 → 시간 → 반을 골라 고쳐 주세요. 결과(등록완료 등)와 문자 기록은 그대로 둬요.` : ""}</div>` : ""}
       ${q.waitDays?.length || q.waitTimes?.length || q.waitNote ? `<div style="font-size:12px;color:#1a5fb4;font-weight:700;margin-bottom:8px;">⏳ 대기 메모: ${esc(sampleWaitText(q))}</div>` : ""}
       <div class="row between" style="margin-bottom:6px;">
         <div style="font-size:12px;font-weight:800;color:var(--muted);">① 날짜</div>
@@ -3609,11 +3613,13 @@ function renderSamplePickerModal() {
       ${timesHtml}
       ${roomsHtml}
       <div style="margin-top:16px;border-top:1px solid var(--border);padding-top:12px;">
-        <div style="font-size:13px;margin-bottom:8px;">${ready ? `<b>${esc(sampleDateLabel(p.dateISO))} ${esc(p.time)} · ${esc(sampleRoomLabel(roomParts[0], roomParts[1]))}</b>(으)로 오늘 등원에 샘플 등록해요` : `<span class="muted">날짜 → 시간 → 반을 차례로 골라 주세요</span>`}</div>
+        <div style="font-size:13px;margin-bottom:8px;">${ready ? `<b>${esc(sampleDateLabel(p.dateISO))} ${esc(p.time)} · ${esc(sampleRoomLabel(roomParts[0], roomParts[1]))}</b>(으)로 ${pastPick ? "지난 샘플 기록을 고쳐요 (문자는 안 보내요)" : "오늘 등원에 샘플 등록해요"}` : `<span class="muted">날짜 → 시간 → 반을 차례로 골라 주세요</span>`}</div>
+        ${pastPick ? `
+        <button class="btn btn-primary" data-action="sample-confirm-booking" style="width:100%;justify-content:center;" ${ready && !p.saving ? "" : "disabled"}>${p.saving ? "고치는 중…" : "지난 샘플 기록 고치기"}</button>` : `
         <div class="row gap2">
           <button class="btn btn-primary" data-action="sample-confirm-booking" data-sms="1" style="flex:1;justify-content:center;" ${ready && !p.saving ? "" : "disabled"}>${p.saving ? "등록 중…" : prev ? "날짜 바꾸고 문자 보내기" : "확정하고 문자 보내기"}</button>
           <button class="btn" data-action="sample-confirm-booking" style="flex:0 0 auto;justify-content:center;" ${ready && !p.saving ? "" : "disabled"}>${prev ? "날짜만 바꾸기" : "확정만"}</button>
-        </div>
+        </div>`}
       </div>
     </div>
   </div>`;
@@ -3709,7 +3715,7 @@ function openSamplePicker(id) {
   if (!String(q.name || "").trim() || !String(q.phone || "").trim()) { showToast("이름과 연락처를 먼저 적어 주세요 (✏️ 고치기)", "error"); render(); return; }
   const todayISO = toISODate(new Date());
   const b = sampleActiveBooking(q);
-  const keep = b && b.dateISO >= todayISO; // 날짜 수정: 지금 예약을 골라 둔 채로 열어서, 바꿀 것만 다시 고르면 됨
+  const keep = !!b; // 날짜 수정: 지금 예약(지난 샘플도)을 골라 둔 채로 열어서, 바꿀 것만 다시 고르면 됨
   state.sampleDayModal = null;
   state.samplePicker = {
     id: q.id, month: (keep ? b.dateISO : todayISO).slice(0, 7),
@@ -12391,7 +12397,7 @@ document.addEventListener("click", (e) => {
     const d = new Date(p.month + "-01T00:00:00");
     d.setMonth(d.getMonth() + Number(el.dataset.step || 0));
     const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    if (m < toISODate(new Date()).slice(0, 7)) return;
+    if (m < toISODate(new Date()).slice(0, 7) && !sampleActiveBooking(state.sampleInquiries[p.id])) return;   // 지난 샘플 고치기는 지난 달로도 감
     p.month = m;
     render();
   }
