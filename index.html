@@ -11599,7 +11599,7 @@ document.addEventListener("click", (e) => {
       const key = el.dataset.key;
       const student = window.__studentsIndex && window.__studentsIndex.get(key);
       const time = el.dataset.time || null, classNo = el.dataset.classno || null;
-      const cls = (student?.classes || []).find((c) => c.day === dayLetter && (!time || c.time === time) && (!classNo || sameRoom(c.classNo, classNo))) || null;
+      const cls = (student?.classes || []).find((c) => c.day === dayLetter && (!time || c.time === time) && (!classNo || String(c.classNo) === String(classNo) || (parseRoomNo(c.classNo) !== null && parseRoomNo(c.classNo) === parseRoomNo(classNo)))) || null;
       state.overrideStudent = { ...base, key, name: student?.name || "", phone: student?.phone || "", time, classNo, cls };
     }
     render();
