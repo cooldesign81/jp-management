@@ -7691,7 +7691,6 @@ function renderApp() {
     ${state.counselingDayViewDate ? renderCounselingDayViewModal() : ""}
     ${state.bookingSettingsDraft ? renderBookingSettingsModal() : ""}
     ${state.moveList ? renderMoveListModal() : ""}
-    ${state.incentive ? renderIncentiveModal() : ""}
     ${state.tab === "makeup" && state.mk && state.mk.booking ? renderMakeupBookingModal() : ""}
     ${state.tab === "makeup" && state.mk && state.mk.links ? renderParentLinksModal() : ""}
     ${state.autoOpenModal ? renderAutoOpenModal() : ""}
@@ -9176,10 +9175,7 @@ function renderCalendarTab() {
         날짜를 클릭하면 그날 기준으로 "오늘 등원" 화면을 볼 수 있어요.
         ${state.viewDate ? `<br/>지금 <b>${esc(state.viewDate)}</b> 날짜를 보는 중이에요. <span style="cursor:pointer;color:var(--flag-blue);text-decoration:underline;" data-action="reset-view-date">오늘로 돌아가기</span>` : ""}
       </div>
-      <div class="row gap2" style="margin-top:14px;">
-        <button class="btn btn-primary" data-action="open-incentive" data-ym="${year}-${String(month + 1).padStart(2, "0")}" style="flex:1;justify-content:center;">📊 ${month + 1}월 월간 기록 (인센티브)</button>
-        <button class="btn" data-action="open-move-list" data-ym="${year}-${String(month + 1).padStart(2, "0")}" style="flex:1;justify-content:center;">🟢 ${month + 1}월 반이동 목록</button>
-      </div>
+      <button class="btn" data-action="open-move-list" data-ym="${year}-${String(month + 1).padStart(2, "0")}" style="width:100%;justify-content:center;margin-top:14px;">🟢 ${month + 1}월 반이동 목록</button>
     </div>`;
 }
 
@@ -9281,192 +9277,6 @@ function renderMoveListModal() {
         정규 칸 표시에는 반이 저장되지 않아 지금 반 배정에서 그 요일 반을 찾아요. 반 배정이 이미 새 반으로 바뀌었으면 이전 반은 <span style="${warn}">확인 필요</span>로 나와요.
       </div>
       <button class="btn btn-primary" data-action="copy-move-list" style="width:100%;justify-content:center;" ${rows.length ? "" : "disabled"}>📋 엑셀용으로 복사</button>
-    </div>
-  </div>`;
-}
-
-/* ---------- 월간 기록 (교사 인센티브 점검표) ----------
-   반 배정(원생 목록 엑셀: 상태·시작일·종료일) + 날짜별 표시(반이동·연장) + 등록(샘플·반이동in)을 한 달 치 모아 선생님별로 계산.
-   수업 횟수 = 그 달 반 요일 중 시작일~종료일 사이 날짜 수. 결석도 수업한 것으로 셈. JP ONE 캘린더의 쉬는 날(공휴일·원 휴가)은 뺌.
-   최종 인센 수업횟수 = 신규 + 휴원·퇴원 + 이동 나간 + Σ(4 − 이동해온) − 연장 */
-const INCENTIVE_BASE_CLASSES = 4;
-function rosterISO(v) { const d = parseDateValue(v); return d ? toISODate(d) : ""; }
-function classDatesInMonth(ym, day, from, to) {
-  const out = [];
-  const [y, m] = ym.split("-").map(Number);
-  const last = new Date(y, m, 0).getDate();
-  for (let i = 1; i <= last; i++) {
-    const iso = `${ym}-${String(i).padStart(2, "0")}`;
-    if (KOREAN_BY_JSDAY[new Date(iso + "T00:00:00").getDay()] !== day) continue;
-    if ((from && iso < from) || (to && iso > to) || closedOn(iso)) continue;
-    out.push(iso);
-  }
-  return out;
-}
-function monthlyIncentiveReport(ym) {
-  const [y, m] = ym.split("-").map(Number);
-  const mStart = `${ym}-01`, mEnd = `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, "0")}`;
-  const T = new Map();
-  const tOf = (name) => {
-    if (!T.has(name)) T.set(name, { teacher: name, total: 0, newList: [], leaveList: [], outList: [], inList: [], extList: [], samples: 0, withdrawn: 0, leave: 0 });
-    return T.get(name);
-  };
-  const md = (iso) => iso ? iso.slice(5).replace("-", "/") : "";
-  const hasEnd = state.roster.some((r) => r.endDate);
-  // 1) 반 배정 줄마다: 총인원·신규·휴원·퇴원
-  const leaveMarks = {}; // 학생 키 → 이 달 첫 휴원일 표시 날짜
-  for (const [k, ov] of Object.entries(state.overrides)) {
-    const cut = k.indexOf("::"); const d = k.slice(0, cut);
-    if (d < mStart || d > mEnd || overrideParts(ov).tag !== "leave") continue;
-    const sk = k.slice(cut + 2);
-    if (!leaveMarks[sk] || d < leaveMarks[sk]) leaveMarks[sk] = d;
-  }
-  for (const row of state.roster) {
-    const c = parseClassField(row.classField);
-    if (!c) continue;
-    const st = row.status || "재원";
-    const s = rosterISO(row.startDate), e = rosterISO(row.endDate);
-    const t = tOf(c.teacher);
-    const label = `${row.name}${row.age ? ` ${row.age}` : ""} (${c.day} ${c.time})`;
-    const dates = classDatesInMonth(ym, c.day, s, e);
-    const isNew = s && s >= mStart && s <= mEnd && ["재원", "퇴원", "휴원", "휴원대기", "전출대기"].includes(st);
-    if ((st === "재원" && (!s || s <= mEnd)) || (st === "퇴원" && e && e > mEnd && (!s || s <= mEnd))) t.total++;
-    if (isNew) t.newList.push({ label, n: dates.length, dates, note: st === "퇴원" ? `상태 퇴원 · 종료 ${md(e)}` : "" });
-    if (st === "퇴원" && e && e >= mStart && e <= mEnd) { t.withdrawn++; t.leaveList.push({ label, kind: "퇴원", n: dates.length, dates, note: `종료 ${md(e)}` }); }
-    if (st === "휴원" || st === "휴원대기") {
-      t.leave++;
-      const key = makeKey(row.phone, row.name);
-      const until = leaveMarks[key] ? addDaysISOClient(leaveMarks[key], -1) : "";
-      const ds = until ? dates.filter((d) => d <= until) : dates;
-      const note = leaveMarks[key] ? `휴원일 표시 ${md(leaveMarks[key])}부터` : (e && e < mEnd ? `종료 ${md(e)}` : "휴원 시작일 확인 필요");
-      t.leaveList.push({ label, kind: st, n: ds.length, dates: ds, note, check: !leaveMarks[key] && !(e && e < mEnd) && ds.length > 0 });
-    }
-  }
-  // 2) 반이동: out 은 이동 전까지 옛 반 수업, in 은 이동한 날부터 새 반 수업
-  const { rows: moves } = monthlyMoveData(ym);
-  const unknownMoves = [];
-  const seen = new Set();
-  for (const r of moves) {
-    if (r.unknown || !r.classes.length) { unknownMoves.push(r); continue; }
-    const c = r.classes[0];
-    const sig = `${r.kind}|${r.key}|${c.teacher}|${c.day}|${c.time}`;
-    if (seen.has(sig)) continue; // 같은 반에 여러 날 표시돼 있으면 첫 표시 하나로
-    seen.add(sig);
-    const dates = r.kind === "moveOut"
-      ? classDatesInMonth(ym, c.day, "", addDaysISOClient(r.dateISO, -1))
-      : classDatesInMonth(ym, c.day, r.dateISO, "");
-    const item = { label: `${r.name}${r.age !== "" ? ` ${r.age}` : ""} (${c.day} ${c.time})`, n: dates.length, dates, note: `${r.kind === "moveOut" ? "이동" : "이동해 옴"} ${md(r.dateISO)}` };
-    (r.kind === "moveOut" ? tOf(c.teacher).outList : tOf(c.teacher).inList).push(item);
-  }
-  // 3) 연장: 정규 칸 표시(연장) + "+" 등록 학생의 날짜별 출결(연장)
-  const ext = new Map(); // teacher|key → { teacher, label, dates }
-  const idx = buildStudentsIndex();
-  const addExt = (teacher, key, label, d) => {
-    const id = `${teacher}|${key}`;
-    if (!ext.has(id)) ext.set(id, { teacher, label, dates: [] });
-    if (!ext.get(id).dates.includes(d)) ext.get(id).dates.push(d);
-  };
-  for (const [k, ov] of Object.entries(state.overrides)) {
-    const cut = k.indexOf("::"); const d = k.slice(0, cut), sk = k.slice(cut + 2);
-    if (d < mStart || d > mEnd || overrideParts(ov).status !== "extension") continue;
-    const day = KOREAN_BY_JSDAY[new Date(d + "T00:00:00").getDay()];
-    const c = ov.cls && ov.cls.teacher ? ov.cls : (idx.get(sk)?.classes || []).find((x) => x.day === day);
-    const name = ov.name || idx.get(sk)?.name || "";
-    if (c) addExt(c.teacher, sk, `${name} (${c.day} ${c.time})`, d);
-    else unknownMoves.push({ dateISO: d, kind: "extension", name, classes: [] });
-  }
-  for (const a of Object.values(state.additions)) {
-    if (a.type === "sample" && !a.recurring && a.dateISO >= mStart && a.dateISO <= mEnd && a.teacher) tOf(a.teacher).samples++;
-    for (const [d, v] of Object.entries(a.statusByDate || {})) {
-      if (v === "extension" && d >= mStart && d <= mEnd && a.teacher) addExt(a.teacher, additionStudentKey(a), `${a.name} (${a.day} ${a.time})`, d);
-    }
-  }
-  for (const x of ext.values()) { x.dates.sort(); tOf(x.teacher).extList.push({ label: x.label, n: x.dates.length, dates: x.dates, note: "" }); }
-  // 4) 최종
-  const sum = (l) => l.reduce((a, b) => a + b.n, 0);
-  const teachers = [...T.values()].filter((t) => t.total || t.newList.length || t.leaveList.length || t.outList.length || t.inList.length || t.extList.length || t.samples).map((t) => {
-    const parts = { nw: sum(t.newList), lv: sum(t.leaveList), out: sum(t.outList), inn: t.inList.reduce((a, b) => a + (INCENTIVE_BASE_CLASSES - b.n), 0), ext: sum(t.extList) };
-    return { ...t, parts, final: parts.nw + parts.lv + parts.out + parts.inn - parts.ext, checks: t.leaveList.filter((x) => x.check).length };
-  }).sort((a, b) => b.total - a.total || a.teacher.localeCompare(b.teacher, "ko"));
-  return { ym, teachers, unknownMoves, hasEnd };
-}
-function incentiveTSV(t, ym) {
-  const [y, m] = ym.split("-").map(Number);
-  const L = [`${t.teacher}_${y}년${m}월`, `1\t총인원\t${t.total}`, `2\t신규생\t${t.newList.length}`, `3\t휴원생\t${t.leave}`, `4\t퇴원생\t${t.withdrawn}`, `5\t샘플수업\t${t.samples}`, ""];
-  const sec = (title, list, fmt = (x) => x.n) => { L.push(`항목\t${title}\t수업횟수`); list.forEach((x, i) => L.push(`${i + 1}\t${x.label}${x.kind ? ` [${x.kind}]` : ""}${x.note ? ` · ${x.note}` : ""}\t${fmt(x)}`)); if (!list.length) L.push("-\t없음\t"); };
-  sec("신규명단", t.newList);
-  sec("휴원생, 퇴원생", t.leaveList);
-  sec("이동 나간 원생", t.outList);
-  sec("이동해온 원생", t.inList);
-  sec("연장", t.extList);
-  L.push(`최종 인센 수업횟수\t\t${t.final}`);
-  return L.join("\n");
-}
-function renderIncentiveModal() {
-  const ym = state.incentive.ym;
-  const [y, m] = ym.split("-").map(Number);
-  const R = monthlyIncentiveReport(ym);
-  const pick = state.incentive.teacher && R.teachers.find((t) => t.teacher === state.incentive.teacher) ? state.incentive.teacher : null;
-  const th = (t, a = "left") => `<th style="text-align:${a};padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap;">${t}</th>`;
-  const td = (t, x = "") => `<td style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px;vertical-align:top;${x}">${t}</td>`;
-  const num = "text-align:right;font-variant-numeric:tabular-nums;";
-  const warn = "color:var(--danger);font-weight:700;";
-  const summary = `
-    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">
-      <thead><tr>${th("선생님")}${th("총인원", "right")}${th("신규", "right")}${th("휴원", "right")}${th("퇴원", "right")}${th("이동↘", "right")}${th("이동↗", "right")}${th("연장", "right")}${th("샘플", "right")}${th("최종", "right")}</tr></thead>
-      <tbody>${R.teachers.map((t) => `<tr data-action="incentive-teacher" data-teacher="${esc(t.teacher)}" style="cursor:pointer;${pick === t.teacher ? "background:#FFF6E0;" : ""}">${td(`<b>${esc(t.teacher)}</b>${t.checks ? ` <span style="${warn}">확인 ${t.checks}</span>` : ""}`, "white-space:nowrap;")}${td(t.total, num)}${td(t.newList.length, num)}${td(t.leave, num)}${td(t.withdrawn, num)}${td(t.outList.length, num)}${td(t.inList.length, num)}${td(t.extList.length, num)}${td(t.samples, num)}${td(`<b>${t.final}</b>`, num)}</tr>`).join("")}</tbody>
-    </table></div>`;
-  let detail = "";
-  if (pick) {
-    const t = R.teachers.find((x) => x.teacher === pick);
-    const sec = (title, list, valFn = (x) => x.n) => `
-      <div style="font-size:12px;font-weight:800;margin:12px 0 4px;">${title} <span class="muted" style="font-weight:600;">${list.length}명</span></div>
-      ${list.length ? `<table style="width:100%;border-collapse:collapse;"><tbody>${list.map((x, i) => `<tr>${td(i + 1, "width:24px;color:var(--muted);")}${td(`${esc(x.label)}${x.kind ? ` <span class="muted">[${esc(x.kind)}]</span>` : ""}${x.note ? `<br/><span style="${x.check ? warn : "color:var(--muted);"}">${esc(x.note)}</span>` : ""}`)}${td(esc(x.dates.map((d) => d.slice(5).replace("-", "/")).join(", ")), "color:var(--muted);font-variant-numeric:tabular-nums;")}${td(`<b>${valFn(x)}</b>`, num + "width:48px;")}</tr>`).join("")}</tbody></table>` : `<div class="muted" style="font-size:12px;">없음</div>`}`;
-    const p = t.parts;
-    detail = `
-      <div style="border-top:2px solid var(--border);margin-top:14px;padding-top:12px;">
-        <div class="row between" style="align-items:center;">
-          <div style="font-weight:800;font-size:15px;">${esc(t.teacher)} · ${y}년 ${m}월</div>
-          <button class="btn" data-action="copy-incentive" data-teacher="${esc(t.teacher)}">📋 이 선생님 복사</button>
-        </div>
-        <div class="muted" style="font-size:12px;margin-top:4px;">총인원 ${t.total} · 신규 ${t.newList.length} · 휴원 ${t.leave} · 퇴원 ${t.withdrawn} · 샘플 ${t.samples}</div>
-        ${sec("신규명단", t.newList)}
-        ${sec("휴원생, 퇴원생", t.leaveList)}
-        ${sec("이동 나간 원생", t.outList)}
-        ${sec(`이동해온 원생 <span class="muted" style="font-weight:600;">(최종엔 4 − 횟수로 들어가요)</span>`, t.inList, (x) => `${x.n} <span class="muted" style="font-weight:600;">→ ${INCENTIVE_BASE_CLASSES - x.n}</span>`)}
-        ${sec("연장", t.extList)}
-        <div style="margin-top:14px;padding:10px 12px;background:var(--bg, #F5F5F5);border-radius:8px;font-size:13px;font-variant-numeric:tabular-nums;">
-          최종 인센 수업횟수 = 신규 ${p.nw} + 휴원·퇴원 ${p.lv} + 이동 나간 ${p.out} + (4 − 이동해온) ${p.inn} − 연장 ${p.ext} = <b style="font-size:16px;">${t.final}</b>
-        </div>
-      </div>`;
-  }
-  const unknown = R.unknownMoves.length ? `
-    <div style="margin-top:12px;padding:10px 12px;border:1px solid var(--danger);border-radius:8px;font-size:12px;">
-      <b style="${warn}">반을 알 수 없어 계산에서 뺀 기록 ${R.unknownMoves.length}건</b> — 직접 확인해 주세요<br/>
-      ${R.unknownMoves.map((r) => `${esc(r.dateISO.slice(5).replace("-", "/"))} ${r.kind === "moveIn" ? "반이동in" : r.kind === "moveOut" ? "반이동out" : "연장"} · ${esc(r.name)}`).join("<br/>")}
-    </div>` : "";
-  return `
-  <div class="modal-overlay" data-action="close-incentive-overlay">
-    <div class="modal-box" style="max-width:860px;padding:18px;max-height:90vh;overflow-y:auto;">
-      <div class="row between" style="margin-bottom:10px;align-items:center;">
-        <div style="font-weight:800;font-size:15px;">📊 월간 기록 · 인센티브 <span class="muted" style="font-size:12px;font-weight:600;">${esc(selectedCenter?.name || "")}</span></div>
-        <span style="cursor:pointer;" data-action="close-incentive">✕</span>
-      </div>
-      <div class="row between" style="margin-bottom:10px;align-items:center;">
-        <button class="btn" data-action="incentive-month" data-delta="-1">◀</button>
-        <div style="font-weight:800;">${y}년 ${m}월</div>
-        <button class="btn" data-action="incentive-month" data-delta="1">▶</button>
-      </div>
-      ${R.hasEnd ? "" : `<div style="${warn}font-size:12px;margin-bottom:8px;">지금 반 배정에 '종료일'이 없어요. 원생 목록 엑셀로 반 배정을 한 번 다시 올려 주세요. 그 전까지는 퇴원생·총인원이 정확하지 않아요.</div>`}
-      ${R.teachers.length ? summary : `<div class="muted" style="text-align:center;padding:20px;">반 배정이 없어요.</div>`}
-      <div class="muted" style="font-size:11px;margin-top:6px;">선생님 줄을 누르면 명단이 나와요.</div>
-      ${detail}
-      ${unknown}
-      <div class="muted" style="font-size:11px;line-height:1.6;margin:12px 0 10px;">
-        반 배정(원생 목록 엑셀)의 상태·시작일·종료일과 오늘 등원 화면의 반이동·연장·휴원일 표시로 계산해요. 반 배정을 최신 파일로 올린 뒤 보세요.<br/>
-        수업 횟수 = 그 달 반 요일 중 시작일~종료일 사이 날짜 수 · 결석도 수업으로 셈 · JP ONE 캘린더의 쉬는 날은 뺌 · 휴원은 '휴원일' 표시 전날까지 셈 (표시가 없으면 <span style="${warn}">확인 필요</span>)
-      </div>
-      <button class="btn btn-primary" data-action="copy-incentive-all" style="width:100%;justify-content:center;" ${R.teachers.length ? "" : "disabled"}>📋 전체 선생님 복사 (엑셀용)</button>
     </div>
   </div>`;
 }
@@ -12193,23 +12003,6 @@ document.addEventListener("click", (e) => {
     // 수업 시간/반 번호는 타이핑 중인 원문(timesText/roomsText)을 그대로 보관하고, 배열(times/rooms)은 그걸 파싱한 결과로 같이 들고 다님
     state.bookingSettingsDraft = { ...JSON.parse(JSON.stringify(s)), _tab: "open", timesText: (s.times || []).join(", "), roomsText: (s.rooms || []).join(", ") };
     render();
-  }
-  else if (action === "open-incentive") { state.incentive = { ym: el.dataset.ym, teacher: null }; render(); }
-  else if (action === "close-incentive" || action === "close-incentive-overlay") {
-    if (action === "close-incentive-overlay" && e.target !== el) return;
-    state.incentive = null; render();
-  }
-  else if (action === "incentive-month") {
-    const d = new Date(state.incentive.ym + "-01T00:00:00");
-    d.setMonth(d.getMonth() + Number(el.dataset.delta));
-    state.incentive = { ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`, teacher: state.incentive.teacher }; render();
-  }
-  else if (action === "incentive-teacher") { state.incentive.teacher = state.incentive.teacher === el.dataset.teacher ? null : el.dataset.teacher; render(); }
-  else if (action === "copy-incentive" || action === "copy-incentive-all") {
-    const R = monthlyIncentiveReport(state.incentive.ym);
-    const list = action === "copy-incentive" ? R.teachers.filter((t) => t.teacher === el.dataset.teacher) : R.teachers;
-    const text = list.map((t) => incentiveTSV(t, R.ym)).join("\n\n");
-    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showToast("복사했어요. 엑셀이나 시트에 붙여 넣으면 칸이 나뉘어 들어가요."), () => prompt("아래 내용을 복사해 주세요", text));
   }
   else if (action === "open-move-list") { state.moveList = { ym: el.dataset.ym }; render(); }
   else if (action === "close-move-list" || action === "close-move-list-overlay") {
