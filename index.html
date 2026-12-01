@@ -7690,7 +7690,6 @@ function renderApp() {
     ${state.annualEdit ? renderAnnualEditModal() : ""}
     ${state.counselingDayViewDate ? renderCounselingDayViewModal() : ""}
     ${state.bookingSettingsDraft ? renderBookingSettingsModal() : ""}
-    ${state.moveList ? renderMoveListModal() : ""}
     ${state.tab === "makeup" && state.mk && state.mk.booking ? renderMakeupBookingModal() : ""}
     ${state.tab === "makeup" && state.mk && state.mk.links ? renderParentLinksModal() : ""}
     ${state.autoOpenModal ? renderAutoOpenModal() : ""}
@@ -9175,110 +9174,7 @@ function renderCalendarTab() {
         날짜를 클릭하면 그날 기준으로 "오늘 등원" 화면을 볼 수 있어요.
         ${state.viewDate ? `<br/>지금 <b>${esc(state.viewDate)}</b> 날짜를 보는 중이에요. <span style="cursor:pointer;color:var(--flag-blue);text-decoration:underline;" data-action="reset-view-date">오늘로 돌아가기</span>` : ""}
       </div>
-      <button class="btn" data-action="open-move-list" data-ym="${year}-${String(month + 1).padStart(2, "0")}" style="width:100%;justify-content:center;margin-top:14px;">🟢 ${month + 1}월 반이동 목록</button>
     </div>`;
-}
-
-/* ---------- 월별 반이동 목록 (인센티브 점검용) ----------
-   날짜별 반이동 in/out 표시(overrides)와 "+"로 등록한 반이동in(additions)을 한 달 치 모아 보여줌.
-   overrides 문서에는 반이 저장되지 않아서, 반 배정(시간표)에서 그 요일 반을 찾아 붙임.
-   반 배정이 이미 새 반으로 바뀐 뒤라 out 의 반이 in 의 반과 같으면 → 이전 반은 "확인 필요" */
-function moveClassLabel(c) { return c ? `${c.teacher} · ${c.day} ${c.time} · ${c.classNo}` : ""; }
-function monthlyMoveData(ym) {
-  const idx = buildStudentsIndex();
-  const rows = [];
-  for (const [k, ov] of Object.entries(state.overrides)) {
-    const cut = k.indexOf("::");
-    if (cut < 0) continue;
-    const dateISO = k.slice(0, cut), studentKey = k.slice(cut + 2);
-    if (!dateISO.startsWith(ym + "-")) continue;
-    const { tag } = overrideParts(ov);
-    if (tag !== "moveIn" && tag !== "moveOut") continue;
-    const st = idx.get(studentKey);
-    const day = KOREAN_BY_JSDAY[new Date(dateISO + "T00:00:00").getDay()];
-    rows.push({ dateISO, kind: tag, key: studentKey, name: ov.name || st?.name || "", age: st?.age ?? "",
-      classes: ov.cls && ov.cls.teacher ? [ov.cls] : st ? st.classes.filter((c) => c.day === day) : [], saved: !!(ov.cls && ov.cls.teacher), via: "정규 칸 표시", by: ov.updatedBy || "" });
-  }
-  for (const a of Object.values(state.additions)) {
-    if (a.type !== "moveIn" || a.recurring || !String(a.dateISO || "").startsWith(ym + "-")) continue;
-    const key = additionStudentKey(a);
-    // 같은 날 같은 학생이 정규 칸 in 표시와 "+" 등록 양쪽에 있으면 반 정보가 있는 "+" 등록 하나만 남김
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].kind === "moveIn" && rows[i].key === key && rows[i].dateISO === a.dateISO) rows.splice(i, 1);
-    rows.push({ dateISO: a.dateISO, kind: "moveIn", key, name: a.name, age: a.age ?? "",
-      classes: [{ teacher: a.teacher, day: a.day, time: a.time, classNo: a.classNo }], via: "+ 등록", by: a.updatedBy || "" });
-  }
-  // out 의 반이 같은 학생의 in 반과 같으면, 반 배정이 이미 바뀐 것 → 이전 반은 알 수 없음
-  for (const r of rows) {
-    if (r.kind !== "moveOut" || r.saved) continue;
-    const inLabels = new Set(rows.filter((x) => x.kind === "moveIn" && x.key === r.key).flatMap((x) => x.classes.map(moveClassLabel)));
-    if (!r.classes.length || r.classes.every((c) => inLabels.has(moveClassLabel(c)))) { r.classes = []; r.unknown = true; }
-  }
-  rows.sort((a, b) => a.dateISO.localeCompare(b.dateISO) || a.name.localeCompare(b.name, "ko") || (a.kind === "moveOut" ? -1 : 1));
-  // 학생별로 묶기: 이전 반(out) → 새 반(in)
-  const byStudent = new Map();
-  for (const r of rows) {
-    if (!byStudent.has(r.key)) byStudent.set(r.key, { name: r.name, age: r.age, outs: new Set(), ins: new Set(), dates: new Set(), outUnknown: false, hasOut: false, hasIn: false });
-    const s = byStudent.get(r.key);
-    s.dates.add(r.dateISO.slice(5).replace("-", "/"));
-    if (r.kind === "moveOut") { s.hasOut = true; if (r.unknown) s.outUnknown = true; r.classes.forEach((c) => s.outs.add(moveClassLabel(c))); }
-    else { s.hasIn = true; r.classes.forEach((c) => s.ins.add(moveClassLabel(c))); }
-  }
-  const students = [...byStudent.values()].map((s) => ({
-    name: s.name, age: s.age, dates: [...s.dates].join(", "),
-    from: s.outs.size ? [...s.outs].join(" / ") : s.hasOut ? "확인 필요 (반 배정이 이미 바뀜)" : "out 표시 없음",
-    to: s.ins.size ? [...s.ins].join(" / ") : s.hasIn ? "확인 필요" : "in 표시 없음",
-    check: (s.outUnknown || !s.outs.size || !s.ins.size),
-  })).sort((a, b) => a.name.localeCompare(b.name, "ko"));
-  return { rows, students };
-}
-function moveListTSV(ym) {
-  const { rows, students } = monthlyMoveData(ym);
-  const lines = [`${selectedCenter?.name || ""} ${ym} 반이동`, "", "학생\t나이\t이전 반(out)\t새 반(in)\t날짜"];
-  for (const s of students) lines.push([s.name, s.age, s.from, s.to, s.dates].join("\t"));
-  lines.push("", "날짜\t구분\t학생\t나이\t반\t기록 방법\t기록한 사람");
-  for (const r of rows) lines.push([r.dateISO, r.kind === "moveIn" ? "반이동in" : "반이동out", r.name, r.age, r.unknown ? "확인 필요" : r.classes.map(moveClassLabel).join(" / "), r.via, r.by].join("\t"));
-  return lines.join("\n");
-}
-function renderMoveListModal() {
-  const ym = state.moveList.ym;
-  const [y, m] = ym.split("-").map(Number);
-  const { rows, students } = monthlyMoveData(ym);
-  const th = (t) => `<th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap;">${t}</th>`;
-  const td = (t, extra = "") => `<td style="padding:6px 8px;border-bottom:1px solid var(--border);font-size:12px;vertical-align:top;${extra}">${t}</td>`;
-  const warn = "color:var(--danger);font-weight:700;";
-  const sumTable = students.length ? `
-    <div style="overflow-x:auto;"><table style="width:100%;border-collapse:collapse;">
-      <thead><tr>${th("학생")}${th("이전 반 (out)")}${th("새 반 (in)")}${th("날짜")}</tr></thead>
-      <tbody>${students.map((s) => `<tr>${td(`<b>${esc(s.name)}</b>${s.age !== "" ? ` <span class="muted">${esc(String(s.age))}</span>` : ""}`, "white-space:nowrap;")}${td(esc(s.from), /확인|없음/.test(s.from) ? warn : "")}${td(esc(s.to), /확인|없음/.test(s.to) ? warn : "")}${td(esc(s.dates), "white-space:nowrap;font-variant-numeric:tabular-nums;")}</tr>`).join("")}</tbody>
-    </table></div>` : `<div class="muted" style="padding:18px 0;text-align:center;">${m}월에 반이동 in/out 표시가 없어요.</div>`;
-  const detail = rows.length ? `
-    <details style="margin-top:14px;"><summary style="cursor:pointer;font-size:13px;font-weight:700;">날짜별 기록 ${rows.length}건</summary>
-      <div style="overflow-x:auto;margin-top:6px;"><table style="width:100%;border-collapse:collapse;">
-        <thead><tr>${th("날짜")}${th("구분")}${th("학생")}${th("반")}${th("기록")}</tr></thead>
-        <tbody>${rows.map((r) => `<tr>${td(esc(r.dateISO.slice(5).replace("-", "/")), "white-space:nowrap;font-variant-numeric:tabular-nums;")}${td(r.kind === "moveIn" ? "in" : "out", "color:var(--flag-green);font-weight:700;")}${td(esc(r.name), "white-space:nowrap;")}${td(r.unknown ? "확인 필요" : esc(r.classes.map(moveClassLabel).join(" / ")), r.unknown ? warn : "")}${td(`${esc(r.via)}${r.by ? `<br/><span class="muted">${esc(r.by)}</span>` : ""}`)}</tr>`).join("")}</tbody>
-      </table></div>
-    </details>` : "";
-  return `
-  <div class="modal-overlay" data-action="close-move-list-overlay">
-    <div class="modal-box" style="max-width:720px;padding:18px;max-height:88vh;overflow-y:auto;">
-      <div class="row between" style="margin-bottom:10px;align-items:center;">
-        <div style="font-weight:800;font-size:15px;">🟢 반이동 목록 <span class="muted" style="font-size:12px;font-weight:600;">${esc(selectedCenter?.name || "")}</span></div>
-        <span style="cursor:pointer;" data-action="close-move-list">✕</span>
-      </div>
-      <div class="row between" style="margin-bottom:10px;align-items:center;">
-        <button class="btn" data-action="move-list-month" data-delta="-1">◀</button>
-        <div style="font-weight:800;">${y}년 ${m}월 · ${students.length}명</div>
-        <button class="btn" data-action="move-list-month" data-delta="1">▶</button>
-      </div>
-      ${sumTable}
-      ${detail}
-      <div class="muted" style="font-size:11px;line-height:1.6;margin:12px 0 10px;">
-        오늘 등원 화면에서 붙인 <b>반이동in/out</b> 표시와 "+"로 등록한 반이동in을 모았어요. 표시 없이 반 배정 엑셀만 바꾼 경우는 나오지 않아요.<br/>
-        정규 칸 표시에는 반이 저장되지 않아 지금 반 배정에서 그 요일 반을 찾아요. 반 배정이 이미 새 반으로 바뀌었으면 이전 반은 <span style="${warn}">확인 필요</span>로 나와요.
-      </div>
-      <button class="btn btn-primary" data-action="copy-move-list" style="width:100%;justify-content:center;" ${rows.length ? "" : "disabled"}>📋 엑셀용으로 복사</button>
-    </div>
-  </div>`;
 }
 
 function renderRegistryTab(studentsIndex) {
@@ -12003,20 +11899,6 @@ document.addEventListener("click", (e) => {
     // 수업 시간/반 번호는 타이핑 중인 원문(timesText/roomsText)을 그대로 보관하고, 배열(times/rooms)은 그걸 파싱한 결과로 같이 들고 다님
     state.bookingSettingsDraft = { ...JSON.parse(JSON.stringify(s)), _tab: "open", timesText: (s.times || []).join(", "), roomsText: (s.rooms || []).join(", ") };
     render();
-  }
-  else if (action === "open-move-list") { state.moveList = { ym: el.dataset.ym }; render(); }
-  else if (action === "close-move-list" || action === "close-move-list-overlay") {
-    if (action === "close-move-list-overlay" && e.target !== el) return;
-    state.moveList = null; render();
-  }
-  else if (action === "move-list-month") {
-    const d = new Date(state.moveList.ym + "-01T00:00:00");
-    d.setMonth(d.getMonth() + Number(el.dataset.delta));
-    state.moveList = { ym: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` }; render();
-  }
-  else if (action === "copy-move-list") {
-    const text = moveListTSV(state.moveList.ym);
-    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showToast("복사했어요. 엑셀이나 시트에 붙여 넣으면 칸이 나뉘어 들어가요."), () => prompt("아래 내용을 복사해 주세요", text));
   }
   else if (action === "close-booking-settings" || action === "close-booking-settings-overlay") {
     if (action === "close-booking-settings-overlay" && e.target !== el) return;
