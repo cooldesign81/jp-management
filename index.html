@@ -1519,14 +1519,28 @@ async function handleRosterFile(file) {
       endDate: r["종료일"] instanceof Date ? parseDateValue(r["종료일"]) : (r["종료일"] || null), // 월간 기록(퇴원·재원 판단)에 씀
       sessionsLeft: r["횟수"] !== "" && r["횟수"] != null ? Number(r["횟수"]) : null,
     })).filter((r) => r.name && r.phone);
+    // 원생 목록 전체(재원·휴원·퇴원·대기·샘플…)를 올려도 됨. 필요 없는 줄은 저장하지 않음:
+    // 샘플수업·등록취소(반이 없음), 3개월보다 전에 끝난 퇴원. 최근 퇴원·휴원·대기는 월간 기록(인센티브)에 쓰여서 남김
+    const cutoff = toISODate(new Date(new Date().getFullYear(), new Date().getMonth() - 3, 1));
+    const skipRow = (r) => {
+      if (r.status === "샘플수업" || r.status === "등록취소") return true;
+      if (r.status === "퇴원") { const e = r.endDate ? toISODate(parseDateValue(r.endDate)) : ""; return !e || e < cutoff; }
+      return false;
+    };
+    const skipped = cleaned.filter(skipRow).length;
+    const removedForPhone = rows.length - cleaned.length;
+    cleaned.splice(0, cleaned.length, ...cleaned.filter((r) => !skipRow(r)));
     if (cleaned.length === 0) {
       alert(`"${file.name}" 파일에 이름과 연락처가 둘 다 있는 줄이 없어요.\n반 배정은 바꾸지 않았어요.`);
       return;
     }
-    const dropped = rows.length - cleaned.length;
+    const dropped = removedForPhone;
     const before = state.roster.length;
+    const statusCount = cleaned.reduce((m, r) => { const k = r.status || "재원"; m[k] = (m[k] || 0) + 1; return m; }, {});
     const confirmMsg = `"${file.name}" 파일로 반 배정을 업데이트할까요?\n\n`
       + `· 반영될 줄: ${cleaned.length}건${before ? ` (지금 ${before}건)` : ""}\n`
+      + `  (${Object.entries(statusCount).map(([k, v]) => `${k} ${v}`).join(" · ")})\n`
+      + (skipped ? `· 빼고 저장하는 줄: ${skipped}건 (샘플수업·등록취소, ${cutoff.slice(0, 4)}년 ${Number(cutoff.slice(5, 7))}월 전에 끝난 퇴원)\n` : "")
       + (dropped ? `· 이름이나 연락처가 비어 빠지는 줄: ${dropped}건\n` : "")
       + `\n반 배정(시간표) 데이터만 이 파일 내용으로 전부 대체돼요.\n(결석/반이동/보강/신규/대체/샘플 등 날짜별 기록은 전부 그대로 유지돼요.)`;
     if (!confirm(confirmMsg)) return;
