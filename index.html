@@ -3441,18 +3441,25 @@ function renderSampleCalendar() {
     // 샘플 T.O.: 시간마다 빈자리 수. 누르면 그 자리로 예약
     const toSlots = toCtx && !closedOn(dateISO) ? sampleTOSlots(toCtx, dateISO) : [];
     for (const t of toSlots) toTotal += t.rooms.length;
-    const toChips = toSlots.map((t) => `<button type="button" class="sq-to-chip" data-action="sample-to-open" data-date="${dateISO}" data-time="${t.time}" title="${esc(`${t.time} 샘플 빈자리 ${t.rooms.length}자리: ${t.rooms.map((r) => sampleRoomLabel(r.classNo, r.teacher)).join(", ")}`)}"><b>${t.time}</b> <span class="to-n">(${t.rooms.length}자리)</span><span class="to-c">${t.rooms.length}자리</span></button>`).join("");
+    const toChip = (t) => `<button type="button" class="sq-to-chip" data-action="sample-to-open" data-date="${dateISO}" data-time="${t.time}" title="${esc(`${t.time} 샘플 빈자리 ${t.rooms.length}자리: ${t.rooms.map((r) => sampleRoomLabel(r.classNo, r.teacher)).join(", ")}`)}"><b>${t.time}</b> <span class="to-n">(${t.rooms.length}자리)</span><span class="to-c">${t.rooms.length}자리</span></button>`;
     // 예약자 바: 시간 · 이름 · 나이 (나이는 문의자 기록의 태어난 해로, 없으면 등록할 때 적은 나이)
-    const chips = list.slice(0, 3).map((it) => {
+    const bookChip = (it) => {
       const age = it.q && it.q.birthYear ? sampleAgeOf(it.q.birthYear) : it.a.age;
       const outcome = it.q && SAMPLE_OUTCOMES.includes(it.q.status) ? it.q.status : "";
       return `<div class="sq-cal-chip ${outcome ? `sq-chip-${outcome}` : it.q && it.q.paid ? "sq-chip-paid" : "sq-chip"}" title="${esc(`${it.a.time} ${it.a.name}${age ? ` ${age}세` : ""} · ${sampleRoomLabel(it.a.classNo, it.a.teacher)}${outcome ? ` · ${SAMPLE_STATUS_META[outcome].label}` : ""}`)}"><b>${esc(it.a.time)}</b> <span class="nm">${esc(it.a.name)}</span>${age ? ` <span class="age">${esc(age)}세</span>` : ""} <span class="rm">${esc(sampleRoomLabel(it.a.classNo, it.a.teacher))}</span></div>`;
-    });
-    if (list.length > 3) chips.push(`<div class="sq-cal-chip sq-chip">+${list.length - 3}명 더</div>`);
+    };
+    // 시간 순서대로: 같은 시간이면 예약 먼저, 그 밑에 T.O.(빈자리). T.O. 를 보는 중에는 예약을 자르지 않고 다 보여 줌
+    const tMin = (t) => { const [h, m] = String(t || "").split(":"); return (+h || 0) * 60 + (+m || 0); };
+    const byTime = [...list].sort((x, y) => tMin(x.a.time) - tMin(y.a.time));
+    const shown = toSlots.length ? byTime : byTime.slice(0, 3);
+    const merged = [...shown.map((it) => ({ t: String(it.a.time), k: 0, html: bookChip(it) })), ...toSlots.map((t) => ({ t: String(t.time), k: 1, html: toChip(t) }))]
+      .sort((x, y) => tMin(x.t) - tMin(y.t) || x.k - y.k);
+    const chips = merged.map((m) => m.html);
+    if (byTime.length > shown.length) chips.push(`<div class="sq-cal-chip sq-chip">+${byTime.length - shown.length}명 더</div>`);
     return `
       <div class="mk-cal-cell ${dateISO === todayISO ? "mk-cal-cell-today" : ""} ${closedOn(dateISO) ? "mk-cal-hol" : ""}" data-action="sample-open-day" data-date="${dateISO}" style="${i % 7 === 0 || closedOn(dateISO) ? "color:var(--danger);" : i % 7 === 6 ? "color:var(--flag-blue);" : ""}">
         <div class="mk-cal-cell-num">${d}${list.length ? ` <span style="color:var(--brand);font-size:10px;">· ${list.length}</span>` : ""}</div>${holLabel(dateISO)}
-        <div class="mk-cal-cell-chips">${chips.join("")}${toChips}</div>
+        <div class="mk-cal-cell-chips">${chips.join("")}</div>
       </div>`;
   }).join("");
   return `
