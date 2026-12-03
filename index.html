@@ -3585,7 +3585,7 @@ function renderSampleTOModal() {
       ${all.length > shown.length ? `<div class="muted" style="font-size:11px;text-align:center;">${all.length - shown.length}명 더 있어요 — 이름으로 찾아 주세요</div>` : ""}`;
   }
   return `
-  <div class="modal-overlay" data-action="sample-to-close-overlay">
+  <div class="modal-overlay">  <!-- 샘플 등록 창: 바깥을 눌러도 닫히지 않게 (적던 내용이 날아가지 않도록). 닫기는 ✕ 로만 -->
     <div class="modal-box" style="max-width:460px;max-height:90vh;overflow-y:auto;padding:18px;">
       <div class="row between" style="margin-bottom:8px;">
         <div style="font-weight:800;font-size:15px;">🪑 ${esc(head)} 샘플 빈자리 ${rooms.length}자리</div>
