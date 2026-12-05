@@ -4250,20 +4250,37 @@ const SAMPLE_EXCEL_COLS = {
   wait: ["희망타임", "대기", "대기타임", "희망시간", "대기메모"],
   pref: ["정규희망타임", "정규수업희망타임", "등원희망타임", "희망등원타임"],
   org: ["기관", "유치원", "어린이집", "학교"],
-  memo: ["메모", "비고", "특이사항"],
+  memo: ["메모", "메모사항", "비고", "특이사항", "문의사항", "문의내용", "상담내용", "상담메모", "내용", "참고", "참고사항", "기타"],
   remind: ["리마인드"],
   applied: ["신청일", "신청날짜", "등록일", "등록일시", "등록날짜"], // 본사에서 받는 대기자 엑셀은 등록일
   youngApplied: ["4세신청일", "4세문의날짜", "4세문의일", "4세이하신청일"], // 4세이하 신청일 (샘플문의 메모 칸에 작게 보임)
 };
+// 받기(엑셀 받기)로 나오는 열 중 따로 읽지 않는 것: 메모로 옮기지 않음
+const SAMPLE_EXCEL_SKIP = new Set(["반", "요일", "시간", "샘플비입금", "샘플안내문자", "취소", "단계", "샘플수업일", "가맹아이디", "가맹원명", "번호", "순번", "no", "No", "NO"]);
 function sampleExcelPick(row) {
   const byKey = {};
   for (const [k, v] of Object.entries(row)) byKey[String(k).replace(/\s+/g, "")] = v;
-  const out = {};
+  const out = {}, used = new Set();
   for (const [field, names] of Object.entries(SAMPLE_EXCEL_COLS)) {
-    for (const n of names) if (byKey[n] !== undefined && byKey[n] !== "") { out[field] = byKey[n]; break; }
+    if (field === "memo") continue;
+    for (const n of names) if (byKey[n] !== undefined && byKey[n] !== "") { out[field] = byKey[n]; used.add(n); break; }
   }
+  for (const names of Object.values(SAMPLE_EXCEL_COLS)) for (const n of names) used.add(n);
+  // 메모: 메모·비고·특이사항 같은 열은 모두 모아서 (열 이름이 '메모사항', '상담 메모'처럼 달라도)
+  const memos = [], other = [];
+  for (const [k, v] of Object.entries(byKey)) {
+    const t = sampleExcelText(v);
+    if (!t) continue;
+    const isMemo = SAMPLE_EXCEL_COLS.memo.includes(k) || (!used.has(k) && /메모|비고|특이|문의|상담|내용|참고/.test(k));
+    if (isMemo) memos.push(t);
+    else if (!used.has(k) && !SAMPLE_EXCEL_SKIP.has(k)) other.push([/^__EMPTY/.test(k) ? "" : k, t]); // 모르는 열도 버리지 않고 메모에
+  }
+  if (memos.length) out.memo = memos.join("\n");
+  out._other = other;
   return out;
 }
+// 모르는 열 → 메모 줄 ("열 이름: 내용", 열 이름이 없으면 내용만)
+function sampleExcelOtherLines(p) { return (p._other || []).map(([k, t]) => (k ? `${k}: ${t}` : t)); }
 function sampleExcelText(v) { return v == null ? "" : String(v instanceof Date ? toISODate(v) : v).trim(); }
 // 엑셀 날짜 칸 → "YYYY-MM-DD" (날짜 서식 · 2026-11-15 · 2026.11.15 · 26/11/15 · 11/15 · 11월 15일)
 function sampleExcelDate(v) {
@@ -4469,8 +4486,12 @@ async function handleSampleExcelFile(file, view, mode = "") {
         // 월까지만 적혀 있던 생년월일은 엑셀에 같은 달의 날짜까지 있으면 그 날짜로
         const better = birthday && (!ex.birthday || (ex.birthday.length === 7 && birthday.length === 10 && birthday.startsWith(ex.birthday)));
         const nb = young ? (better ? birthday : ex.birthday || "") : "", no = ex.org || org, nya = young ? "" : ex.youngApplied || youngApplied;
-        if (ex._legacy || (young && nb !== (ex.birthday || "")) || no !== (ex.org || "") || (!young && nya !== (ex.youngApplied || ""))) {
-          const upd = young ? { ...ex, birthday: nb, org: no, birthYear: nb ? Number(nb.slice(0, 4)) : ex.birthYear } : { ...ex, org: no, youngApplied: nya };
+        // 엑셀 메모가 이미 있는 아이 메모에 없으면 앞에 붙임 (예전에 메모 없이 올라간 것 채우기)
+        const xm = [sampleExcelText(p.memo), ...(young ? [] : sampleExcelOtherLines(p))].filter(Boolean).join("\n");
+        const oldMemo = ex.memo || "";
+        const nm = xm && !oldMemo.replace(/\s+/g, "").includes(xm.replace(/\s+/g, "")) ? [xm, oldMemo].filter(Boolean).join("\n") : oldMemo;
+        if (ex._legacy || (young && nb !== (ex.birthday || "")) || no !== (ex.org || "") || (!young && nya !== (ex.youngApplied || "")) || nm !== oldMemo) {
+          const upd = young ? { ...ex, birthday: nb, org: no, birthYear: nb ? Number(nb.slice(0, 4)) : ex.birthYear, memo: nm } : { ...ex, org: no, youngApplied: nya, memo: nm };
           fill.push(young ? cleanYoung(upd) : cleanSampleInquiry(upd));
           fillIds.add(ex.id);
           continue;
@@ -4509,7 +4530,7 @@ async function handleSampleExcelFile(file, view, mode = "") {
       if (bd || p.bookTime) extra.push(`샘플 예약일(엑셀): ${[bd, sampleExcelText(p.bookTime)].filter(Boolean).join(" ")}`);
       if (p.remind) extra.push(`리마인드: ${sampleExcelText(p.remind)}`);
       if (p.applied && !appliedISO) extra.push(`신청일: ${sampleExcelText(p.applied)}`); // 날짜로 못 읽은 신청일만 메모에
-      add.push(cleanSampleInquiry({ ...base, status, waitNote: sampleExcelText(p.wait), preferredTime: sampleExcelText(p.pref), youngApplied, memo: [...extra, sampleExcelText(p.memo)].filter(Boolean).join("\n"), booking: null, waitDays: [], waitTimes: [] }));
+      add.push(cleanSampleInquiry({ ...base, status, waitNote: sampleExcelText(p.wait), preferredTime: sampleExcelText(p.pref), youngApplied, memo: [sampleExcelText(p.memo), ...sampleExcelOtherLines(p), ...extra].filter(Boolean).join("\n"), booking: null, waitDays: [], waitTimes: [] }));
     }
   }
   // 예전에 잘못 들어간 기록 중, 같은 아이가 두 번 들어가 있던 나머지는 지움 (연락처가 번호로 된 것만, 이번 엑셀에 있는 이름만)
@@ -4522,7 +4543,7 @@ async function handleSampleExcelFile(file, view, mode = "") {
   }
   const inYear = Object.values(store).filter((x) => x.year === year).length;
   if (inYear + add.length > 1500) { showToast(`한 번에 너무 많아요 (올해 기록 ${inYear}건 + ${add.length}건). 1500건이 넘지 않게 나눠 주세요.`, "error"); return; }
-  const fillWhat = young ? "생년월일·기관" : "기관·4세 신청일";
+  const fillWhat = young ? "생년월일·기관·메모" : "기관·4세 신청일·메모";
   const lines = [!add.length && !fix.length
     ? `엑셀에서 ${label}에 새로 넣을 아이는 없어요. 이미 있는 ${fill.length}명의 ${fillWhat} 칸을 채울까요?`
     : fix.length
