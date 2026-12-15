@@ -2640,10 +2640,10 @@ function formatSamplePhone(v) {
   if (/^01\d{8}$/.test(d)) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
   return s;
 }
-// 접수유형 (예전 '상담자' 칸. 저장은 그대로 counselor 필드): 본사 · 유선상담 · 재원생형제 · 채널문의 · 트랜스(다른 원에서 옮겨 옴)
+// 접수유형 (예전 '상담자' 칸. 저장은 그대로 counselor 필드): 본사 · 유선상담 · 재원생형제 · 채널문의 · 트랜스(다른 원에서 옮겨 옴) · 단기입국 · 재등원
 const SAMPLE_HQ_COUNSELOR = "본사";
 const SAMPLE_TRANS = "트랜스";
-const SAMPLE_INTAKE_TYPES = [SAMPLE_HQ_COUNSELOR, "유선상담", "재원생형제", "채널문의", SAMPLE_TRANS];
+const SAMPLE_INTAKE_TYPES = [SAMPLE_HQ_COUNSELOR, "유선상담", "재원생형제", "채널문의", SAMPLE_TRANS, "단기입국", "재등원"];
 // 필터에서 고를 값: 네 가지 + 예전에 적어 둔 값(상담자 이름 · ○○원 데스크 등)
 function sampleCounselorOptions() {
   const old = new Set();
@@ -2659,6 +2659,8 @@ function sampleIntakeType(v) {
   if (!k) return "";
   if (SAMPLE_INTAKE_TYPES.includes(k)) return k;
   if (/본사/.test(k)) return SAMPLE_HQ_COUNSELOR;
+  if (/재등원|재등록|재입학|재입원|복귀/.test(k)) return "재등원"; // '재원생형제'보다 먼저 (둘 다 '재'로 시작)
+  if (/단기|입국|귀국/.test(k)) return "단기입국";
   if (/유선|전화/.test(k)) return "유선상담";
   if (/형제|재원/.test(k)) return "재원생형제";
   if (/채널|카톡|카카오/.test(k)) return "채널문의";
