@@ -351,6 +351,8 @@
   .bg-cell.none { background: #f7f5f0; }
   .bg-cell.done { background: #FFF6D6; }
   .bg-cell-head { display: flex; justify-content: space-between; gap: 4px; font-size: 10.5px; color: var(--muted); font-weight: 700; margin-bottom: 2px; }
+  .bg-all { font: inherit; font-size: 10px; font-weight: 800; padding: 0 6px; margin-right: 4px; border-radius: 6px; border: 1px solid var(--border); background: #fff; color: var(--ink); cursor: pointer; line-height: 16px; }
+  .bg-all:hover { background: #fff3c4; border-color: #e0b400; }
   .bg-done { color: #b8860b; font-size: 13px; line-height: 1; }
   .bg-item { display: inline-flex; align-items: center; max-width: 100%; margin: 1px 3px 1px 0; vertical-align: top; }
   .bg-chip { display: inline-flex; align-items: center; gap: 3px; min-width: 0; max-width: 100%; padding: 2px 6px 2px 4px; border-radius: 6px; border: 1px solid var(--border); border-left-width: 3px; background: #fff; cursor: pointer; white-space: nowrap; overflow: hidden; font-size: 12px; line-height: 1.3; }
@@ -875,7 +877,7 @@ function describeWriteError(e, fallback) {
   if (e && e.code === "permission-denied") return "이 작업을 할 권한이 없는 계정이에요 (관리자 계정으로 로그인해 주세요)";
   return fallback;
 }
-const localStore = { staff: {}, roster: null, photos: {}, overrides: {}, additions: {}, manualRooms: {}, smsTemplates: {}, smsQueue: {}, smsConfig: null, attendance: {}, counseling: {}, listMemos: {}, dayLogs: {}, makeupOpenings: {}, bookingSettings: null, recordReset: null, privacy: null, badges: {}, annualBadges: null, jarvisCounts: null, autoSmsSkips: {}, sampleInquiries: {}, sampleYoung: {}, parentLinks: {}, makeupRequests: {}, makeupCancels: {}, parentPublic: {} }; // in-memory store used only in TEST_MODE (sampleInquiries·sampleYoung: 해 → { id: 기록 })
+const localStore = { staff: {}, roster: null, photos: {}, overrides: {}, additions: {}, manualRooms: {}, smsTemplates: {}, smsQueue: {}, smsConfig: null, attendance: {}, counseling: {}, listMemos: {}, dayLogs: {}, makeupOpenings: {}, bookingSettings: null, recordReset: null, privacy: null, badges: {}, monthlyJarada: {}, annualBadges: null, jarvisCounts: null, autoSmsSkips: {}, sampleInquiries: {}, sampleYoung: {}, parentLinks: {}, makeupRequests: {}, makeupCancels: {}, parentPublic: {} }; // in-memory store used only in TEST_MODE (sampleInquiries·sampleYoung: 해 → { id: 기록 })
 
 // 정규 주간 시간표(빈 교실이어도 항상 이 시간대는 표시됨)
 const FIXED_TIME_TEMPLATE = {
@@ -1183,7 +1185,9 @@ const state = {
   backupMenu: null, // 학생 DB "백업 및 복원" 창 { view: "menu" | "restore", error }
   privacy: {}, // settings/privacy 의 students: 학생 키 → { hidden, name, phone, updatedAt, updatedBy } (개인정보 비공개 요청)
   badges: {}, // 개근 뱃지 지급 기록: "YYYY-MM" → 학생 키 → { given, name, phone, at, by } (settings/attendanceBadges_YYYY 를 합친 것)
-  badgeView: "tenure", // 뱃지관리 화면 (버튼 순서대로): "tenure"(다닌 기간) | "annual"(연차 뱃지) | "attendance"(개근 뱃지) | "data"(자료 넣기)
+  badgeView: "tenure", // 뱃지관리 화면 (버튼 순서대로): "tenure"(다닌 기간) | "annual"(연차 뱃지) | "attendance"(개근 뱃지) | "data"(자료 넣기) | "jarada"(월간 자라다 체크)
+  monthlyJarada: {}, // 월간 자라다 준 기록: "YYYY-MM" → 학생 키 → { given, name, phone, at, by } (settings/attendanceBadges_YYYY 의 monthlyJarada 칸을 합친 것)
+  jaradaCheck: { month: "", teacher: "", search: "" }, // 월간 자라다 체크 화면 (month 가 비면 이번 달)
   autoSmsSkips: {}, // 자동 예약 문자 중 대기열에서 직접 취소한 것 (settings/autoSmsSkips): 문서 id → { at, by }
   autoSmsLast: null, // 마지막으로 자동 예약 문자를 맞춰 본 결과 { at, byDate: { 일정 날짜: { count, skipped } } }
   autoSmsServer: null, // 서버가 마지막으로 맞춘 결과 (settings/autoSmsServer): { lastRunAt, error, results: [{ date, created, updated, deleted, already, skipped, deleteOnly }] }
@@ -1253,6 +1257,7 @@ async function loadAll() {
   state.recordReset = localStore.recordReset;
   state.privacy = { ...(localStore.privacy || {}) };
   state.badges = JSON.parse(JSON.stringify(localStore.badges || {}));
+  state.monthlyJarada = JSON.parse(JSON.stringify(localStore.monthlyJarada || {}));
   state.annualBadges = annualNormalize(JSON.parse(JSON.stringify(localStore.annualBadges || {})));
   state.jarvisCounts = localStore.jarvisCounts ? JSON.parse(JSON.stringify(localStore.jarvisCounts)) : null;
   state.autoSmsSkips = { ...(localStore.autoSmsSkips || {}) };
@@ -1378,12 +1383,16 @@ function startRealtimeListeners() {
   // 개근 뱃지 지급 기록: 연도별 문서 하나씩 (기록을 시작한 2026년부터 올해까지)
   {
     const years = badgeYears();
-    const byYear = {};
+    const byYear = {}, jaradaByYear = {};
     const reported = new Set();
-    const merge = () => { state.badges = Object.assign({}, ...years.map((y) => byYear[y] || {})); };
+    const merge = () => {
+      state.badges = Object.assign({}, ...years.map((y) => byYear[y] || {}));
+      state.monthlyJarada = Object.assign({}, ...years.map((y) => jaradaByYear[y] || {})); // 월간 자라다도 같은 문서에
+    };
     for (const y of years) {
       activeUnsubscribers.push(onSnapshot(doc(db, "settings", `${BADGE_DOC_PREFIX}${y}`), (snap) => {
         byYear[y] = (snap.exists() && snap.data().months) || {};
+        jaradaByYear[y] = (snap.exists() && snap.data().monthlyJarada) || {};
         merge();
         reported.add(y);
         if (reported.size === years.length) markReceived("badges"); else render();
@@ -2640,10 +2649,10 @@ function formatSamplePhone(v) {
   if (/^01\d{8}$/.test(d)) return `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}`;
   return s;
 }
-// 접수유형 (예전 '상담자' 칸. 저장은 그대로 counselor 필드): 본사 · 유선상담 · 재원생형제 · 채널문의 · 트랜스(다른 원에서 옮겨 옴)
+// 접수유형 (예전 '상담자' 칸. 저장은 그대로 counselor 필드): 본사 · 유선상담 · 재원생형제 · 채널문의 · 트랜스(다른 원에서 옮겨 옴) · 단기입국 · 재등원
 const SAMPLE_HQ_COUNSELOR = "본사";
 const SAMPLE_TRANS = "트랜스";
-const SAMPLE_INTAKE_TYPES = [SAMPLE_HQ_COUNSELOR, "유선상담", "재원생형제", "채널문의", SAMPLE_TRANS];
+const SAMPLE_INTAKE_TYPES = [SAMPLE_HQ_COUNSELOR, "유선상담", "재원생형제", "채널문의", SAMPLE_TRANS, "단기입국", "재등원"];
 // 필터에서 고를 값: 네 가지 + 예전에 적어 둔 값(상담자 이름 · ○○원 데스크 등)
 function sampleCounselorOptions() {
   const old = new Set();
@@ -2659,6 +2668,8 @@ function sampleIntakeType(v) {
   if (!k) return "";
   if (SAMPLE_INTAKE_TYPES.includes(k)) return k;
   if (/본사/.test(k)) return SAMPLE_HQ_COUNSELOR;
+  if (/재등원|재등록|재입학|재입원|복귀/.test(k)) return "재등원"; // '재원생형제'보다 먼저 (둘 다 '재'로 시작)
+  if (/단기|입국|귀국/.test(k)) return "단기입국";
   if (/유선|전화/.test(k)) return "유선상담";
   if (/형제|재원/.test(k)) return "재원생형제";
   if (/채널|카톡|카카오/.test(k)) return "채널문의";
@@ -4803,6 +4814,7 @@ async function moveBadges(oldKey, newKey, newName) {
     await writeBadgeEntries(month, entries);
     moved++;
   }
+  await moveMonthlyJarada(oldKey, newKey, newName); // 월간 자라다 준 기록도 같이
   return moved;
 }
 function badgeStatusHtml(st, rec) {
@@ -5488,14 +5500,14 @@ function badgeViewToggle() {
   return `<div class="bg-toggle">${[["grid", "🗓️ 시간표"], ["list", "📋 목록"]].map(([id, label]) => `<button class="${v === id ? "on" : ""}" data-action="badge-grid-view" data-view="${id}">${label}</button>`).join("")}</div>`;
 }
 // 시간표 위의 조회 칸: 요일 · 교실 · 지급 상태 · 선생님 · 이름
-function badgeGridFilters(struct, teachers, teacher, teacherAction, search, searchAction) {
+function badgeGridFilters(struct, teachers, teacher, teacherAction, search, searchAction, paidWord = "지급") {
   const g = state.badgeGrid;
   const sel = (field, opts, label) => `<select class="registry-select ${g[field] ? "on" : ""}" data-action="badge-grid-filter" data-field="${field}"><option value="">${esc(label)}</option>${opts.map(([v, l]) => `<option value="${esc(v)}" ${g[field] === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
   return `
       <div class="row gap2 bg-filters">
         ${sel("day", struct.days.map((d) => [d, `${d}요일`]), "모든 요일")}
         ${sel("room", struct.rooms.map((r) => [r, /^\d+$/.test(r) ? `${r}번 교실` : r]), "모든 교실")}
-        ${sel("paid", [["todo", "아직 안 줌"], ["done", "지급 완료"]], "지급 상태 전체")}
+        ${sel("paid", [["todo", "아직 안 줌"], ["done", paidWord === "지급" ? "지급 완료" : paidWord]], paidWord === "지급" ? "지급 상태 전체" : `${paidWord}·안 줌 전체`)}
         <select class="registry-select ${teacher ? "on" : ""}" data-action="${teacherAction}">
           <option value="">전체 선생님</option>
           ${teachers.map((t) => `<option value="${esc(t)}" ${teacher === t ? "selected" : ""}>${esc(t)}</option>`).join("")}
@@ -5504,7 +5516,8 @@ function badgeGridFilters(struct, teachers, teacher, teacherAction, search, sear
       </div>`;
 }
 // items: { key, name, age, classes, paid, cls, sub, title, give(체크박스 data-*), editKey }
-function renderBadgeGrid(items, struct, teacher, emptyText) {
+// opts.cellAll(아직 안 준 아이들) → 반 칸 머리에 붙일 버튼 (월간 자라다의 '모두')
+function renderBadgeGrid(items, struct, teacher, emptyText, opts = {}) {
   const g = state.badgeGrid;
   const narrow = window.innerWidth < 760;
   const todayDay = WEEK_ORDER[(new Date().getDay() + 6) % 7];
@@ -5533,7 +5546,8 @@ function renderBadgeGrid(items, struct, teacher, emptyText) {
     const list = (byCell.get(`${d}|${t}|${r}`) || []).slice().sort((a, b) => a.name.localeCompare(b.name, "ko"));
     const done = list.length > 0 && list.every((it) => it.paid);
     const who = [...struct.teacherAt.get(`${d}|${t}|${r}`)].join("·");
-    return `<td class="bg-cell ${done ? "done" : ""}">${list.length ? `<div class="bg-cell-head"><span>${esc(who)}</span>${done ? `<b class="bg-done" title="반 전체 지급 완료">✓</b>` : `<span>${list.filter((x) => x.paid).length}/${list.length}</span>`}</div>${list.map(chip).join("")}` : ""}</td>`;
+    const todo = list.filter((x) => !x.paid);
+    return `<td class="bg-cell ${done ? "done" : ""}">${list.length ? `<div class="bg-cell-head"><span>${esc(who)}</span>${done ? `<b class="bg-done" title="반 전체 지급 완료">✓</b>` : `<span>${opts.cellAll && todo.length ? opts.cellAll(todo) : ""}${list.filter((x) => x.paid).length}/${list.length}</span>`}</div>${list.map(chip).join("")}` : ""}</td>`;
   };
   const grid = rows.length ? `
       <div class="bg-wrap">
@@ -5549,8 +5563,8 @@ function renderBadgeGrid(items, struct, teacher, emptyText) {
       ${noClass.length ? `<div class="bg-noclass"><span class="muted" style="font-size:12px;">반 배정 없는 아이 ${noClass.length}명:</span> ${noClass.map(chip).join("")}</div>` : ""}
       <div class="muted" style="font-size:12px;margin-top:8px;">체크하면 지급 · 지급한 아이는 노란색 · 반 전체를 다 주면 칸에 ✓ · 주 2회 아이는 두 칸에 나오고 한 번만 체크하면 돼요${items.some((x) => x.editKey) ? " · ⋮ 를 누르면 첫 등원일·휴원 기간을 고쳐요" : ""}</div>`;
 }
-function badgeCountCards(cards) { // [{ id, label, n, paid, cls, active, action, attr }]
-  return `<div class="bg-cards">${cards.map((c) => `<button class="bg-card ${c.cls || ""} ${c.active ? "active" : ""}" data-action="${c.action}" ${c.attr || ""}><span class="bg-card-label">${esc(c.label)}</span><span><b>${c.n}</b>개${c.n ? `<span class="bg-card-paid">지급 ${c.paid}</span>` : ""}</span></button>`).join("")}</div>`;
+function badgeCountCards(cards, unit = "개", paidWord = "지급") { // [{ id, label, n, paid, cls, active, action, attr }]
+  return `<div class="bg-cards">${cards.map((c) => `<button class="bg-card ${c.cls || ""} ${c.active ? "active" : ""}" data-action="${c.action}" ${c.attr || ""}><span class="bg-card-label">${esc(c.label)}</span><span><b>${c.n}</b>${unit}${c.n ? `<span class="bg-card-paid">${paidWord} ${c.paid}</span>` : ""}</span></button>`).join("")}</div>`;
 }
 function badgeShortMonth(m, base) { return m.slice(0, 4) === base.slice(0, 4) ? `${Number(m.slice(5, 7))}월` : `${m.slice(2, 4)}년 ${Number(m.slice(5, 7))}월`; }
 function renderAnnualGridView(month, due, late, ix) {
@@ -5620,13 +5634,138 @@ function renderAttendanceGridView(v) {
       ${renderBadgeGrid(all, struct, bm.teacher, beforeRecord ? "이 달 지급 기록이 없어요" : isOngoing ? "지금까지 빠짐 없는 아이가 없어요" : "이 달 개근한 아이가 없어요")}
     </div>`;
 }
+// ───────────── 월간 자라다 ─────────────
+// 자라다에 다니는 모든 아이(재원생)에게 달마다 주는 월간 자라다: 줬는지 안 줬는지 체크만 함 (대상 판정 없음).
+// 기록은 개근 뱃지와 같은 문서 settings/attendanceBadges_YYYY 의 monthlyJarada 칸에 달·학생 키별로 merge 저장
+// (보안 규칙 변경 없음 · 교사도 체크 가능 · 출결·상담 초기화에 지워지지 않음)
+function jaradaRecord(key, month) { const r = state.monthlyJarada[month] && state.monthlyJarada[month][key]; return r && r.given ? r : null; }
+async function writeJaradaEntries(month, entries) { // entries: 학생 키 → 기록
+  if (TEST_MODE) { localStore.monthlyJarada[month] = { ...(localStore.monthlyJarada[month] || {}), ...entries }; }
+  else { await setDoc(doc(db, "settings", `${BADGE_DOC_PREFIX}${month.slice(0, 4)}`), { monthlyJarada: { [month]: entries } }, { merge: true }); }
+  state.monthlyJarada = { ...state.monthlyJarada, [month]: { ...(state.monthlyJarada[month] || {}), ...entries } };
+}
+// list: [{ key, name }] — 한 명이든 한 반 전체든 한 번에 저장
+async function setJaradaGiven(list, month, given) {
+  if (!list.length) return;
+  try {
+    await writeJaradaEntries(month, Object.fromEntries(list.map((x) => [x.key, badgeEntry(x.key, x.name, given)])));
+    render();
+    const who = list.length === 1 ? list[0].name : `${list.length}명`;
+    showToast(given ? `${who} · ${badgeMonthLabel(month)} 월간 자라다 줬다고 표시했어요` : `${who} · ${badgeMonthLabel(month)} 월간 자라다 표시를 풀었어요`);
+  } catch (e) {
+    console.error(e);
+    showToast(describeWriteError(e, "월간 자라다 저장에 실패했어요"), "error");
+  }
+}
+async function moveMonthlyJarada(oldKey, newKey, newName) {
+  for (const [month, byKey] of Object.entries(state.monthlyJarada)) {
+    const r = byKey && byKey[oldKey];
+    if (!r || !r.given) continue;
+    const entries = { [oldKey]: badgeEntry(oldKey, r.name, false) };
+    if (newKey) entries[newKey] = { ...r, name: newName || r.name, phone: newKey.split("__")[0] };
+    await writeJaradaEntries(month, entries);
+  }
+}
+// 달 목록: 기록 시작한 달(또는 처음 체크한 달) ~ 이번 달
+function jaradaMonths() {
+  const thisMonth = toISODate(new Date()).slice(0, 7);
+  const recorded = Object.keys(state.monthlyJarada).filter((m) => /^\d{4}-\d{2}$/.test(m) && Object.values(state.monthlyJarada[m] || {}).some((r) => r && r.given));
+  let start = [badgeStartMonth(), ...recorded].sort()[0];
+  if (start > thisMonth) start = thisMonth;
+  const out = [];
+  for (let m = start; m <= thisMonth; m = addMonths(m, 1)) out.push(m);
+  return out;
+}
+function renderJaradaView() {
+  const jc = state.jaradaCheck, bg = state.badgeGrid;
+  const months = jaradaMonths();
+  const thisMonth = toISODate(new Date()).slice(0, 7);
+  const month = months.includes(jc.month) ? jc.month : thisMonth;
+  const idx = months.indexOf(month);
+  const roster = buildStudentsIndex();
+  const struct = badgeGridStructure(roster);
+  const teachers = [...new Set([...roster.values()].flatMap((e) => e.classes.map((c) => c.teacher)).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ko"));
+  const q = (jc.search || "").trim();
+  const when = (r) => { const d = new Date(r.at); return `${d.getMonth() + 1}/${d.getDate()}`; };
+  const toItem = (key, name, age, classes, extra = {}) => {
+    const rec = jaradaRecord(key, month);
+    return {
+      key, name, age: age ? `${age}세` : "", classes, paid: !!rec,
+      title: `${name}${rec ? ` · 줌 ${when(rec)}${rec.by ? ` · ${rec.by}` : ""}` : ""}${extra.why ? ` · ${extra.why}` : ""}`,
+      give: `data-action="jarada-give" data-key="${esc(key)}" data-name="${esc(name)}" data-month="${esc(month)}"`,
+      cls: extra.why ? "odd" : "", sub: extra.why ? "⚠️" : "",
+      classText: classes.length ? badgeClassText({ classes }) : "반 배정 없음", sortKey: classes.length ? badgeClassSortKey({ classes }) : "9", rec,
+    };
+  };
+  // 대상 = 지금 재원생 전부. 이 달 줬다고 표시했는데 지금 재원생이 아닌 아이도 보이게 (⚠️)
+  const active = [...roster.values()].filter((e) => !e.status || e.status === "재원");
+  const activeKeys = new Set(active.map((e) => e.key));
+  const all = [
+    ...active.map((e) => toItem(e.key, e.name, e.age, e.classes)),
+    ...Object.entries(state.monthlyJarada[month] || {}).filter(([k, r]) => r && r.given && !activeKeys.has(k)).map(([k, r]) => {
+      const e = roster.get(k);
+      return toItem(k, r.name || k.split("__").slice(1).join("__"), e && e.age, [], { why: e && e.status ? `지금 ${e.status}` : "지금 재원생 명단에 없음" });
+    }),
+  ].filter((it) => !q || it.name.includes(q));
+  const counted = all.filter((it) => !it.cls);
+  const givenN = counted.filter((it) => it.paid).length;
+  const monthNav = `
+        <div class="row gap2" style="flex-wrap:nowrap;">
+          <button class="btn" data-action="jarada-month" data-month="${idx > 0 ? months[idx - 1] : ""}" ${idx > 0 ? "" : "disabled"} style="padding:4px 10px;">◀</button>
+          <b style="font-size:15px;white-space:nowrap;">${esc(badgeMonthLabel(month))}</b>
+          <button class="btn" data-action="jarada-month" data-month="${idx < months.length - 1 ? months[idx + 1] : ""}" ${idx < months.length - 1 ? "" : "disabled"} style="padding:4px 10px;">▶</button>
+        </div>`;
+  const summary = `<div class="badge-summary">${q ? `‘${esc(q)}’ 찾은 ` : "재원생 "}<b>${counted.length}명</b> · 줌 <b>${givenN}</b> · 아직 <b>${counted.length - givenN}</b>${all.length > counted.length ? ` · <span style="color:var(--danger);">⚠️ 재원생이 아닌데 줬다고 표시 ${all.length - counted.length}명</span>` : ""}</div>`;
+  if (bg.view === "list") {
+    const shown = all.filter((it) => (!bg.paid || (bg.paid === "done") === it.paid) && (!jc.teacher || it.classes.some((c) => c.teacher === jc.teacher)))
+      .sort((a, b) => a.sortKey.localeCompare(b.sortKey) || a.name.localeCompare(b.name, "ko"));
+    const row = (it) => `
+        <div class="badge-list-row">
+          <div class="badge-list-name"><b>${esc(it.name)}</b>${it.age ? ` <span class="muted">${esc(it.age)}</span>` : ""}<span class="muted">${esc(it.classText)}</span></div>
+          <div class="badge-state">${it.cls ? `<span class="badge-chip na">${esc(it.title.split(" · ").pop())}</span>` : ""}</div>
+          <div class="badge-act"><label class="badge-give ${it.paid ? "on" : ""}"><input type="checkbox" ${it.give} ${it.paid ? "checked" : ""} /> ${it.paid ? `줌 <span class="muted">${esc(when(it.rec))} · ${esc(it.rec.by || "")}</span>` : "줌"}</label></div>
+        </div>`;
+    return `
+    <div class="badge-card">
+      <div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        ${monthNav}
+        <div class="row gap2" style="flex-wrap:wrap;">
+          <select class="registry-select ${bg.paid ? "on" : ""}" data-action="badge-grid-filter" data-field="paid"><option value="">전체</option><option value="todo" ${bg.paid === "todo" ? "selected" : ""}>아직 안 줌</option><option value="done" ${bg.paid === "done" ? "selected" : ""}>줌</option></select>
+          <select class="registry-select ${jc.teacher ? "on" : ""}" data-action="jarada-teacher"><option value="">전체 선생님</option>${teachers.map((t) => `<option value="${esc(t)}" ${jc.teacher === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+          <div class="search-wrap-wide" style="min-width:140px;flex:1 1 140px;max-width:240px;"><span class="search-icon">🔍</span><input id="jarada-search" data-action="jarada-search" value="${esc(jc.search || "")}" placeholder="아이 이름 검색" /></div>
+          ${badgeViewToggle()}
+        </div>
+      </div>
+      ${summary}
+      <div class="badge-list">${shown.map(row).join("") || `<div class="muted" style="font-size:13px;padding:10px 0;">${all.length ? "고른 조건에 맞는 아이가 없어요" : "재원생이 없어요. 학생관리에서 반 배정 엑셀을 먼저 올려 주세요."}</div>`}</div>
+      <div class="muted" style="font-size:12px;margin-top:12px;">월간 자라다는 재원생 모두에게 줘요. 준 아이를 체크해 두면 누가 아직 못 받았는지 보여요.</div>
+    </div>`;
+  }
+  const inRoom = (it, r) => it.classes.some((c) => badgeRoomNo(c.classNo) === r);
+  const cards = [{ label: "전체", n: counted.length, paid: givenN, active: !bg.room, action: "badge-grid-room", attr: `data-room=""` },
+    ...struct.rooms.map((r) => { const l = counted.filter((it) => inRoom(it, r)); return { label: /^\d+$/.test(r) ? `${r}번 교실` : r, n: l.length, paid: l.filter((x) => x.paid).length, active: bg.room === r, action: "badge-grid-room", attr: `data-room="${esc(r)}"` }; })];
+  // 칸마다 '모두': 그 반에서 아직 안 준 아이를 한 번에 체크
+  const cellAll = (todo) => `<button class="bg-all" data-action="jarada-give-all" data-month="${esc(month)}" data-list="${esc(JSON.stringify(todo.map((x) => [x.key, x.name])))}" title="이 반에서 아직 안 준 ${todo.length}명을 모두 줬다고 체크">모두</button>`;
+  return `
+    <div class="badge-card">
+      <div class="row between" style="gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        ${monthNav}
+        ${badgeViewToggle()}
+      </div>
+      ${summary}
+      ${badgeCountCards(cards, "명", "줌")}
+      ${badgeGridFilters(struct, teachers, jc.teacher, "jarada-teacher", jc.search, "jarada-search", "줌")}
+      ${renderBadgeGrid(all, struct, jc.teacher, "재원생이 없어요. 학생관리에서 반 배정 엑셀을 먼저 올려 주세요.", { cellAll })}
+      <div class="muted" style="font-size:12px;margin-top:6px;">월간 자라다는 재원생 모두에게 줘요 · 반 칸의 ‘모두’를 누르면 그 반에서 아직 안 준 아이를 한 번에 체크해요</div>
+    </div>`;
+}
 function renderBadgeTab() {
   const thisMonth = toISODate(new Date()).slice(0, 7);
   let dueN = 0; // 이번 달 아직 안 준 연차 뱃지 (필터와 상관없이)
   try { const { due } = annualMonthRows(thisMonth, {}); dueN = due.filter((r) => !r.why && !r.rec).length; } catch (e) { console.error(e); }
-  const views = [["tenure", "📏 다닌 기간"], ["annual", `🎖️ 연차 뱃지${dueN ? ` ${dueN}` : ""}`], ["attendance", "🏅 개근 뱃지"], ["data", "📥 자료 넣기"]];
+  const views = [["tenure", "📏 다닌 기간"], ["annual", `🎖️ 연차 뱃지${dueN ? ` ${dueN}` : ""}`], ["attendance", "🏅 개근 뱃지"], ["data", "📥 자료 넣기"], ["jarada", "📖 월간 자라다 체크"]];
   const v = views.some(([id]) => id === state.badgeView) ? state.badgeView : "tenure";
-  const body = v === "tenure" ? renderTenureView() : v === "attendance" ? renderAttendanceBadgeView() : v === "data" ? renderBadgeDataView() : renderAnnualBadgeView();
+  const body = v === "tenure" ? renderTenureView() : v === "attendance" ? renderAttendanceBadgeView() : v === "data" ? renderBadgeDataView() : v === "jarada" ? renderJaradaView() : renderAnnualBadgeView();
   return `
   <div>
     <div class="row between" style="margin-bottom:14px;flex-wrap:wrap;gap:10px;">
@@ -11546,6 +11685,12 @@ document.addEventListener("click", (e) => {
   }
   else if (action === "open-badge-modal") { state.tab = "badge"; state.badgeView = "attendance"; state.search = ""; state.registrySelected.clear(); render(); window.scrollTo(0, 0); }
   else if (action === "badge-month") { if (el.dataset.month) { state.attBadge.month = el.dataset.month; render(); } }
+  else if (action === "jarada-month") { if (el.dataset.month) { state.jaradaCheck.month = el.dataset.month; render(); } }
+  else if (action === "jarada-give-all") {
+    let list = [];
+    try { list = JSON.parse(el.dataset.list || "[]").map(([key, name]) => ({ key, name })); } catch (err) { list = []; }
+    setJaradaGiven(list, el.dataset.month, true);
+  }
   else if (action === "badge-toggle-others") { state.attBadge.showOthers = !state.attBadge.showOthers; render(); }
   else if (action === "badge-view") { state.badgeView = el.dataset.view; render(); }
   else if (action === "badge-grid-view") { state.badgeGrid.view = el.dataset.view === "list" ? "list" : "grid"; render(); }
@@ -12676,7 +12821,7 @@ const TEXT_INPUT_ACTIONS = new Set([
   "booking-defcap", "booking-maxcap", "booking-minvac", "booking-openlead", "booking-monthly", "booking-cancellead", "mk-q", "mk-assign-q", "mk-links-q",
   "staff-new-email", "staff-new-name", "staff-bulk-input", "restore-password-input",
   "sample-filter", "sample-book-filter", "sample-edit-field", "sample-range-input", "young-edit-field", "young-filter", "regular-filter", "addition-sample-name", "sample-day-edit-field",
-  "annual-search", "annual-edit-field", "att-badge-search", "sample-to-search", "sample-to-field",
+  "annual-search", "annual-edit-field", "att-badge-search", "jarada-search", "sample-to-search", "sample-to-field",
 ]);
 // 적는 내용이 다른 칸에 영향을 주지 않는 입력칸 (샘플 문의·4세이하 고치는 줄, 달력 날짜 창의 정규희망타임·메모)
 const NO_RENDER_INPUT_ACTIONS = new Set(["booking-defcap", "booking-maxcap", "booking-minvac", "booking-openlead", "booking-monthly", "booking-cancellead", "booking-weeklylimit", "booking-minlessons", "sample-edit-field", "young-edit-field", "sample-day-edit-field", "annual-edit-field", "sample-to-field"]);
@@ -12781,6 +12926,7 @@ function applyTextInput(action, value, el) {
   else if (action === "regular-filter") { if (el && el.dataset.field) state.regularFilter[el.dataset.field] = value; }
   else if (action === "annual-search") state.annualBadge.search = value;
   else if (action === "att-badge-search") state.attBadge.search = value;
+  else if (action === "jarada-search") state.jaradaCheck.search = value;
   else if (action === "annual-edit-field") {
     const d = state.annualEdit, field = el && el.dataset.field;
     if (d && field) {
@@ -13242,6 +13388,12 @@ document.addEventListener("change", async (e) => {
     if (file) handleJarvisFile(file);
   } else if (action === "badge-teacher") {
     state.attBadge.teacher = e.target.value; render();
+  } else if (action === "jarada-teacher") {
+    state.jaradaCheck.teacher = e.target.value; render();
+  } else if (action === "jarada-give") {
+    const { key, name, month } = e.target.dataset;
+    if (!e.target.checked && !confirm(`${name} · ${badgeMonthLabel(month)} 월간 자라다 준 표시를 풀까요?`)) { e.target.checked = true; return; }
+    setJaradaGiven([{ key, name }], month, e.target.checked);
   } else if (action === "toggle-select") {
     const key = e.target.dataset.key;
     if (e.target.checked) state.registrySelected.add(key);
