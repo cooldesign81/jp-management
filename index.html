@@ -92,6 +92,9 @@
   .student-chip .s-name:hover { text-decoration: underline; }
   .student-chip .s-age-inline { font-weight: 600; color: var(--muted); font-size: 13px; }
   .student-chip .s-meta-line { font-size: 13px; margin-top: 2px; }
+  /* 신규·샘플 아이의 전화번호: 바로 전화할 일이 많아서 그대로 보여 주고, 휴대폰에서는 누르면 전화 */
+  .student-chip .s-phone a { color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; letter-spacing: -0.2px; }
+  .student-chip .s-phone a:hover { text-decoration: underline; }
   .student-chip .s-pay-flag { color: var(--danger); font-weight: 800; }
   .avatar-clickable { cursor: pointer; }
   .sample-box-outer {
@@ -1021,6 +1024,13 @@ function maskPhone(phone) {
   const parts = String(phone || "").split("-");
   if (parts.length === 3) return `${parts[0]}-****-${parts[2]}`;
   return phone || "-";
+}
+// 오늘 등원의 신규·샘플 아이 밑에 붙는 전화번호 (누르면 전화). 화면 캡처 이미지에는 가린 번호(010-****-1234)로 들어감
+function phoneCallHtml(phone) {
+  const p = String(phone || "").trim();
+  const digits = p.replace(/\D/g, "");
+  if (!digits) return "";
+  return `<div class="s-meta-line s-phone" data-masked="${esc(maskPhone(p))}"><a href="tel:${digits}" title="눌러서 전화">${esc(p)}</a></div>`;
 }
 function parseClassField(raw) {
   if (!raw) return null;
@@ -8048,6 +8058,7 @@ function renderClassroomGrid(items, dayLetter) {
               if (!dur && !needsPay) return "";
               return `<div class="s-meta-line muted">${esc(dur)}${needsPay ? `${dur ? " · " : ""}<span class="s-pay-flag">결제</span>` : ""}</div>`;
             })()}
+            ${marks.tag === "newStudent" ? phoneCallHtml(s.phone) : ""}
           </div>`;
         }).join("");
 
@@ -8070,7 +8081,7 @@ function renderClassroomGrid(items, dayLetter) {
               ${smsCheckbox}
             </div>
             <div class="s-name" data-action="open-addition-remove" data-key="${esc(docKey)}" data-name="${esc(a.name)}" title="클릭해서 등록 취소">${esc(a.name)}</div>
-            <div class="s-meta-line muted">${esc(maskPhone(a.phone))}</div>
+            ${phoneCallHtml(a.phone) || `<div class="s-meta-line muted">-</div>`}
           </div>`;
         }
         const photoKey = resolvePhotoKey(a.phone, a.name, photoIdx);
@@ -8090,6 +8101,7 @@ function renderClassroomGrid(items, dayLetter) {
             const dur = enrollDurationLabel(a.registeredAt);
             return dur ? `<div class="s-meta-line muted">${esc(dur)}</div>` : "";
           })()}
+          ${a.type === "newStudent" ? phoneCallHtml(a.phone) : ""}
         </div>`;
       }).join("");
 
@@ -13233,7 +13245,9 @@ async function captureScreenshot() {
       }
     }
     if (typeof window.html2canvas === "undefined") throw new Error("캡처 기능을 불러오지 못했어요");
-    const canvas = await window.html2canvas(target, { backgroundColor: "#F7F5EF", scale: 2, useCORS: true });
+    // 캡처 이미지는 밖으로 보낼 수 있어서 신규·샘플 전화번호는 가린 번호로
+    const canvas = await window.html2canvas(target, { backgroundColor: "#F7F5EF", scale: 2, useCORS: true,
+      onclone: (cloned) => cloned.querySelectorAll(".s-phone").forEach((el) => { el.textContent = el.dataset.masked || ""; }) });
     return new Promise((resolve) => canvas.toBlob((b) => resolve(b), "image/png"));
   };
 
