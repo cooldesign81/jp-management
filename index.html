@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="format-detection" content="telephone=no" /><!-- 아이폰이 전화번호 글자를 저절로 전화 링크로 바꾸지 않게 -->
 <title>JP 스케줄 매니저</title>
 <link rel="icon" href="icons/favicon-32.png?v=3" sizes="32x32" type="image/png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=3">
@@ -92,9 +93,8 @@
   .student-chip .s-name:hover { text-decoration: underline; }
   .student-chip .s-age-inline { font-weight: 600; color: var(--muted); font-size: 13px; }
   .student-chip .s-meta-line { font-size: 13px; margin-top: 2px; }
-  /* 신규·샘플 아이의 전화번호: 바로 전화할 일이 많아서 그대로 보여 주고, 휴대폰에서는 누르면 전화 */
-  .student-chip .s-phone a { color: var(--ink); font-weight: 700; text-decoration: none; white-space: nowrap; letter-spacing: -0.2px; }
-  .student-chip .s-phone a:hover { text-decoration: underline; }
+  /* 신규·샘플 아이의 전화번호: 바로 전화할 일이 많아서 그대로 보여 줌 (글자만, 눌러도 전화는 안 걸림) */
+  .student-chip .s-phone { color: var(--ink); font-weight: 700; white-space: nowrap; letter-spacing: -0.2px; }
   .student-chip .s-pay-flag { color: var(--danger); font-weight: 800; }
   .avatar-clickable { cursor: pointer; }
   .sample-box-outer {
@@ -1025,12 +1025,11 @@ function maskPhone(phone) {
   if (parts.length === 3) return `${parts[0]}-****-${parts[2]}`;
   return phone || "-";
 }
-// 오늘 등원의 신규·샘플 아이 밑에 붙는 전화번호 (누르면 전화). 화면 캡처 이미지에는 가린 번호(010-****-1234)로 들어감
+// 오늘 등원의 신규·샘플 아이 밑에 붙는 전화번호 (글자만 — 눌러도 전화가 걸리지 않음). 화면 캡처 이미지에는 가린 번호(010-****-1234)로 들어감
 function phoneCallHtml(phone) {
   const p = String(phone || "").trim();
-  const digits = p.replace(/\D/g, "");
-  if (!digits) return "";
-  return `<div class="s-meta-line s-phone" data-masked="${esc(maskPhone(p))}"><a href="tel:${digits}" title="눌러서 전화">${esc(p)}</a></div>`;
+  if (!p.replace(/\D/g, "")) return "";
+  return `<div class="s-meta-line s-phone" data-masked="${esc(maskPhone(p))}">${esc(p)}</div>`;
 }
 function parseClassField(raw) {
   if (!raw) return null;
