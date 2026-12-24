@@ -2904,17 +2904,29 @@ function sampleTeacherNames() {
   for (const a of Object.values(state.additions)) if (a && a.type === "sample" && a.teacher) set.add(a.teacher);   // 전에 샘플을 맡은 선생님
   return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b, "ko"));
 }
+// 교실 목록: 반 배정·임시 교실·샘플에 나온 교실 + 번호 사이 빈 교실(1번·3번만 있으면 2번도) — 아직 정규반이 없는 교실도 고를 수 있게
+function sampleClassrooms() {
+  const set = new Set(getKnownClassroomTeachers().map((r) => r.classNo).filter(Boolean));
+  for (const mr of Object.values(state.manualRooms || {})) if (mr && mr.classNo) set.add(mr.classNo);
+  for (const a of Object.values(state.additions || {})) if (a && a.classNo) set.add(a.classNo);
+  const nums = [...set].map((x) => String(x).match(/^(\d+)(\D*)$/)).filter(Boolean);
+  if (nums.length) {
+    const suf = nums[0][2], max = Math.max(...nums.map((m) => +m[1]));
+    for (let i = 1; i <= max; i++) set.add(`${i}${suf}`);
+  }
+  return [...set].sort((a, b) => String(a).localeCompare(String(b), "ko", { numeric: true }));
+}
 // 직접 적은 선생님 이름은 이 기기에 기억해 두고 다음부터 목록에 띄움
 function sampleSavedTeachers() { try { return JSON.parse(localStorage.getItem("jp_sample_teachers") || "[]"); } catch { return []; } }
 function sampleSaveTeacher(n) { try { const L = [...new Set([n, ...sampleSavedTeachers()])].slice(0, 20); localStorage.setItem("jp_sample_teachers", JSON.stringify(L)); } catch {} }
 function sampleCustomRoomHtml(p, shown) {
-  const rooms = [...new Set(getKnownClassroomTeachers().map((r) => r.classNo))].sort((a, b) => String(a).localeCompare(String(b), "ko", { numeric: true }));
+  const rooms = sampleClassrooms();
   const [curNo, curT] = (p.room || "").split("__");
   const isCustom = p.room && !shown.some((r) => `${r.classNo}__${r.teacher}` === p.room);
   const c = p.custom || { classNo: isCustom ? curNo : "", teacher: isCustom ? curT : "" };
   return `<details style="margin-top:10px;" ${isCustom || p.custom ? "open" : ""}><summary style="font-size:12px;font-weight:800;color:var(--muted);cursor:pointer;">선생님 직접 고르기 <span style="font-weight:500;">(샘플 전담 등 정규반이 없는 선생님)</span></summary>
     <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap;">
-      <select data-action="sample-custom-field" data-field="classNo"><option value="">교실</option>${rooms.map((n) => `<option value="${esc(n)}" ${c.classNo === n ? "selected" : ""}>${esc(n)}반</option>`).join("")}</select>
+      <select data-action="sample-custom-field" data-field="classNo"><option value="">교실</option>${rooms.map((n) => `<option value="${esc(n)}" ${c.classNo === n ? "selected" : ""}>${esc(/반$/.test(n) ? n : n + "반")}</option>`).join("")}${c.classNo && !rooms.includes(c.classNo) ? `<option value="${esc(c.classNo)}" selected>${esc(c.classNo)}</option>` : ""}</select>
       ${(() => { const names = sampleTeacherNames(), typed = p.customTyping || (c.teacher && !names.includes(c.teacher));
         return `<select data-action="sample-custom-teacher-pick"><option value="">선생님</option>${names.map((n) => `<option value="${esc(n)}" ${!typed && c.teacher === n ? "selected" : ""}>${esc(n)}</option>`).join("")}<option value="__type" ${typed ? "selected" : ""}>✏️ 직접 적기</option></select>
         ${typed ? `<input data-action="sample-custom-field" data-field="teacher" value="${esc(c.teacher || "")}" placeholder="선생님 이름" style="width:110px;">` : ""}`; })()}
