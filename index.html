@@ -2896,6 +2896,27 @@ function sampleRoomOptions(dateISO, day, time) {
   const others = getKnownClassroomTeachers().filter((r) => !present.has(`${r.classNo}__${r.teacher}`)).sort(byNo);
   return { present: [...present.values()].sort(byNo), others };
 }
+// 샘플 전담처럼 정규반이 없는 선생님: 교실과 선생님을 따로 골라 예약 (선생님 = 반 배정 엑셀 선생님 + 직원 명단의 이름)
+function sampleTeacherNames() {
+  const set = new Set(getKnownClassroomTeachers().map((r) => r.teacher).filter(Boolean));
+  for (const m of Object.values(state.staffMembers || {})) if (m && m.name && m.role !== "admin") set.add(String(m.name).trim());
+  for (const a of Object.values(state.additions)) if (a && a.type === "sample" && a.teacher) set.add(a.teacher);   // 전에 샘플을 맡은 선생님
+  return [...set].filter(Boolean).sort((a, b) => a.localeCompare(b, "ko"));
+}
+function sampleCustomRoomHtml(p, shown) {
+  const rooms = [...new Set(getKnownClassroomTeachers().map((r) => r.classNo))].sort((a, b) => String(a).localeCompare(String(b), "ko", { numeric: true }));
+  const [curNo, curT] = (p.room || "").split("__");
+  const isCustom = p.room && !shown.some((r) => `${r.classNo}__${r.teacher}` === p.room);
+  const c = p.custom || { classNo: isCustom ? curNo : "", teacher: isCustom ? curT : "" };
+  return `<details style="margin-top:10px;" ${isCustom || p.custom ? "open" : ""}><summary style="font-size:12px;font-weight:800;color:var(--muted);cursor:pointer;">선생님 직접 고르기 <span style="font-weight:500;">(샘플 전담 등 정규반이 없는 선생님)</span></summary>
+    <div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap;">
+      <select data-action="sample-custom-field" data-field="classNo"><option value="">교실</option>${rooms.map((n) => `<option value="${esc(n)}" ${c.classNo === n ? "selected" : ""}>${esc(n)}반</option>`).join("")}</select>
+      <input list="sample-teacher-list" data-action="sample-custom-field" data-field="teacher" value="${esc(c.teacher || "")}" placeholder="선생님 이름" style="width:120px;">
+      <datalist id="sample-teacher-list">${sampleTeacherNames().map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+      <button class="btn sq-mini ${isCustom ? "active" : ""}" data-action="sample-custom-apply">${isCustom ? "✓ 이 반·선생님" : "이 반·선생님으로"}</button>
+    </div>
+    ${isCustom ? `<div class="muted" style="font-size:11px;margin-top:4px;">${esc(sampleRoomLabel(curNo, curT))}으로 예약해요. 그 시간 그 교실에 다른 수업이 있는지 확인해 주세요.</div>` : ""}</details>`;
+}
 // 오늘 등원에 들어가 있는 샘플 등록 (문의자에서 예약한 것 + 오늘 등원에서 바로 + 로 넣은 것)
 function sampleAdditionsInRange(fromISO, toISO) {
   const byKey = new Map();
@@ -3682,7 +3703,8 @@ function renderSamplePickerModal() {
         <div style="font-size:12px;font-weight:800;color:var(--muted);margin:14px 0 6px;">③ 반 <span style="font-weight:500;">(이 시간에 수업이 있는 반${present.length ? "" : " — 없음"})</span></div>
         <div class="wrap-gap">${present.map((r) => roomBtn(r, false)).join("")}</div>
         ${others.length ? `<div class="muted" style="font-size:11px;margin:8px 0 4px;">다른 반</div><div class="wrap-gap">${others.map((r) => roomBtn(r, true)).join("")}</div>` : ""}
-        ${!present.length && !others.length ? `<div class="banner-warn" style="margin-top:6px;">반 배정 엑셀을 올려야 반을 고를 수 있어요.</div>` : ""}`;
+        ${!present.length && !others.length ? `<div class="banner-warn" style="margin-top:6px;">반 배정 엑셀을 올려야 반을 고를 수 있어요.</div>` : ""}
+        ${sampleCustomRoomHtml(p, [...present, ...others])}`;
     }
   }
   const ready = p.dateISO && p.time && p.room;
@@ -12719,7 +12741,15 @@ document.addEventListener("click", (e) => {
     }
     render();
   }
-  else if (action === "sample-pick-room") { if (state.samplePicker) { state.samplePicker.room = el.dataset.room; render(); } }
+  else if (action === "sample-pick-room") { if (state.samplePicker) { state.samplePicker.room = el.dataset.room; state.samplePicker.custom = null; render(); } }
+  else if (action === "sample-custom-apply") {
+    const p = state.samplePicker; if (!p) return;
+    const c = p.custom || {}, [no, t] = (p.room || "").split("__");
+    const classNo = String(c.classNo ?? no ?? "").trim(), teacher = String(c.teacher ?? t ?? "").trim();
+    if (!classNo || !teacher) { showToast("교실과 선생님을 모두 골라 주세요", "error"); return; }
+    if (teacher.includes("__")) { showToast("선생님 이름에 __ 는 쓸 수 없어요", "error"); return; }
+    p.room = `${classNo}__${teacher}`; p.custom = { classNo, teacher }; render();
+  }
   else if (action === "sample-confirm-booking") {
     const p = state.samplePicker;
     if (!p || p.saving || !p.dateISO || !p.time || !p.room) return;
@@ -12832,10 +12862,10 @@ const TEXT_INPUT_ACTIONS = new Set([
   "booking-defcap", "booking-maxcap", "booking-minvac", "booking-openlead", "booking-monthly", "booking-cancellead", "mk-q", "mk-assign-q", "mk-links-q",
   "staff-new-email", "staff-new-name", "staff-bulk-input", "restore-password-input",
   "sample-filter", "sample-book-filter", "sample-edit-field", "sample-range-input", "young-edit-field", "young-filter", "regular-filter", "addition-sample-name", "sample-day-edit-field",
-  "annual-search", "annual-edit-field", "att-badge-search", "jarada-search", "sample-to-search", "sample-to-field",
+  "annual-search", "annual-edit-field", "att-badge-search", "jarada-search", "sample-to-search", "sample-to-field", "sample-custom-field",
 ]);
 // 적는 내용이 다른 칸에 영향을 주지 않는 입력칸 (샘플 문의·4세이하 고치는 줄, 달력 날짜 창의 정규희망타임·메모)
-const NO_RENDER_INPUT_ACTIONS = new Set(["booking-defcap", "booking-maxcap", "booking-minvac", "booking-openlead", "booking-monthly", "booking-cancellead", "booking-weeklylimit", "booking-minlessons", "sample-edit-field", "young-edit-field", "sample-day-edit-field", "annual-edit-field", "sample-to-field"]);
+const NO_RENDER_INPUT_ACTIONS = new Set(["sample-custom-field", "booking-defcap", "booking-maxcap", "booking-minvac", "booking-openlead", "booking-monthly", "booking-cancellead", "booking-weeklylimit", "booking-minlessons", "sample-edit-field", "young-edit-field", "sample-day-edit-field", "annual-edit-field", "sample-to-field"]);
 // 어떤 입력창이든(로그인 폼, 붙여넣기 영역 포함) 조합이 시작되면 화면 갱신을 멈춤
 document.addEventListener("compositionstart", () => { isComposing = true; });
 function finishComposition(target) {
@@ -12913,6 +12943,7 @@ function applyTextInput(action, value, el) {
   else if (action === "sms-message") { if (state.smsCompose) state.smsCompose.message = value; }
   else if (action === "sample-filter") { if (el && el.dataset.field) sampleKindFilter(el.dataset.kind)[el.dataset.field] = value; }
   else if (action === "sample-book-filter") { if (el && el.dataset.field) state.sampleBookFilter[el.dataset.field] = value; }
+  else if (action === "sample-custom-field") { const p = state.samplePicker; if (p && el && el.dataset.field) { const [no, t] = (p.room || "").split("__"); p.custom = { classNo: no || "", teacher: t || "", ...(p.custom || {}), [el.dataset.field]: value }; } }
   else if (action === "sample-edit-field" || action === "young-edit-field") {
     const ed = action === "young-edit-field" ? state.youngEdit : state.sampleEdit;
     const field = el && el.dataset.field;
